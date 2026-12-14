@@ -51,6 +51,7 @@ The policy is enforced twice: by X Card before anything is sent, and by the card
 - [Integrate: read policy from any ENS client](#integrate-read-a-cards-policy-from-any-ens-client)
 - [Demo accounts and email approvals](#demo-accounts-and-email-approvals)
 - [Integrate: REST API v1 and API keys](#integrate-rest-api-v1-and-api-keys)
+- [Plans and billing](#plans-and-billing)
 - [Paid checks over x402](#paid-checks-over-x402-usdc-on-base)
 - [Integrate: platforms (approvals API)](#integrate-platforms-approvals-and-oversight)
 - [Integrate: bring your own card issuer](#integrate-bring-your-own-card-issuer)
@@ -688,6 +689,24 @@ Default: `cards:read` + `cards:write`. At most 10 keys per account; `DELETE /v1/
 | `POST` / `GET` | `/v1/batches`, `/v1/batches/:id`, `/v1/batches/:id/start` | `batches:write` |
 
 Agent tokens (`x4c_…`) work on `/v1` too: their own card only, `cards:read` + `payments:write`. Errors are `{ "error": { "code", "message" } }` with 401 (no or bad token), 403 (scope or reach), 404, 409 (state) or 400. `/api/*` stays as the console's private API.
+
+Agent tokens (`x4c_…`) work on `/v1` too: their own card only, `cards:read` + `payments:write`. Errors are `{ "error": { "code", "message" } }` with 401 (no or bad token), 403 (scope or reach), 404, 409 (state) or 400. `/api/*` stays as the console's private API.
+
+## Plans and billing
+
+| Plan | Price | Active cards |
+|---|---|---|
+| Free | $0 | 3 |
+| Team | $99 / month | 200 |
+| Business | $299 / month | 750 |
+| Enterprise | contract ([hello@x-card.dev](mailto:hello@x-card.dev)) | more than 750 |
+
+A company subscribes once for all its operators, and any operator can change the plan. A person without a company subscribes for their own cards. Stripe takes the payment (hosted Checkout), and the Stripe Customer Portal handles plan changes, payment methods, invoices and cancelling. Card programs aren't part of a plan: they're paid per card over x402.
+
+- `GET /v1/billing`: plan, cards used and the limit. `POST /v1/billing/checkout {"plan":"team"|"business"}` and `POST /v1/billing/portal` return a Stripe URL. These need a signed-in session; API keys and agent tokens are refused.
+- **Limits.** The plan sets how many cards an account may have. A company's caps, set by X Card for an Enterprise contract or a company that joined before plans existed, are a floor that no plan lowers. If a plan lapses, existing cards keep working and only new cards over the limit are refused. `past_due` keeps the paid limit while Stripe retries the payment.
+- **Webhooks** (`POST /stripe/webhook`). The signature is checked on the raw body. Each event is applied once. The subscription is always re-read from Stripe, so duplicate or out-of-order events can't leave a stale plan. A failed payment emails the customer, and disputes, refunds and early fraud warnings email ops.
+- **Setup.** `STRIPE_SECRET_KEY=… node scripts/stripe-setup.ts` creates the products, prices and portal configuration, and can be run again safely. Put the IDs it prints in `wrangler.jsonc`, then set the `STRIPE_SECRET_KEY` (a restricted key) and `STRIPE_WEBHOOK_SECRET` secrets. Without the key, billing is off and limits stay as they were.
 
 ## Paid checks over x402 (USDC on Base)
 

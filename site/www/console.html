@@ -259,6 +259,17 @@
     <div data-fleet></div>
   </section>
 
+  <section class="block" data-app data-billing id="billing" hidden>
+    <div class="block-head"><h2>Plan</h2><span class="count" data-billing-count></span></div>
+    <div class="batch">
+      <p class="batch-help" data-billing-help></p>
+      <p class="billing-note" data-billing-note role="status" hidden></p>
+      <div class="plans" data-billing-plans></div>
+      <p class="claim-err" data-billing-err role="alert"></p>
+      <p class="batch-help billing-fine">Prices in USD, billed monthly by Stripe; tax is added where it applies. Change plans or cancel any time in Manage billing: a cancelled plan runs to the end of the month you paid for. Cards you already have keep working if you go over a plan's limit; you just can't add more. Card programs are paid separately, per card, in USDC.</p>
+    </div>
+  </section>
+
   <section class="block" data-app data-keys hidden>
     <div class="block-head"><h2>API keys</h2><span class="count" data-keys-count></span></div>
     <div class="batch">

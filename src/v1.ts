@@ -8,6 +8,7 @@
 //   xs_…  an email session (the console, `xcard login`): the person, all scopes
 //   the admin token: everything (operator only)
 // Public, no token: GET /openapi.json (= /v1/openapi.json), GET /v1/policy/:name.
+import { Billing, BillingError, type Account } from "./billing.ts";
 import { parseRecords, publicRecords, type TapVerdict } from "@xcard/core";
 import { precheckPayment } from "./policy/engine.ts";
 import { PRICES, paid, requirements, type X402Config } from "./x402.ts";
@@ -33,6 +34,8 @@ export interface V1Deps {
   merchants: Merchants;
   programs: Programs;
   connections: Connections | null;
+  /** Stripe subscriptions; null = billing off on this deployment. */
+  billing?: Billing | null;
   /** Paid endpoints over x402 on Base; null = off on this deployment. */
   x402: X402Config | null;
   /** x402 payee-name check: does this origin (and payTo, if given) belong to the named merchant? */
@@ -48,6 +51,10 @@ const ALL = new Set(Object.keys(SCOPES) as Scope[]);
 
 const STATUS: Record<string, number> = {
   unauthorized: 401,
+  billing_unavailable: 503,
+  already_subscribed: 409,
+  no_subscription: 409,
+  stripe_error: 502,
   credentials_rejected: 422, in_use: 409, not_configured: 503, disconnected: 409, not_supported: 409,
   not_verified: 422, needs_review: 409, bad_signature: 403, wrong_payer: 403, no_wallet: 409, suspended: 409,
   forbidden: 403, not_holder: 403, not_approver: 403, not_email_approver: 403, approver_cannot_sign: 403, insufficient_scope: 403,
@@ -219,6 +226,27 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
     }
     const token = (req.headers.get("Authorization") ?? "").match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
     if (!token) return fail("unauthorized", "send Authorization: Bearer <API key, agent token or session>");
+
+    // Billing is a person's decision: a signed-in session only, never an API key or agent token.
+    if (path === "/v1/billing" || path.startsWith("/v1/billing/")) {
+      const email = await d.sessionEmail(token);
+      if (!email) return fail("unauthorized", "billing is managed from a signed-in session (the console), not with a key");
+      if (!d.billing) return fail("billing_unavailable", "billing isn't set up on this deployment");
+      const org = await d.store.orgOf(email);
+      const account: Account = org ? { kind: "org", slug: org.slug, name: org.name } : { kind: "user", email };
+      try {
+        if (path === "/v1/billing" && method === "GET") {
+          const used = org ? (await d.store.orgIndex(org.slug)).length : await d.svc.accountIssuedCount(email);
+          return json(await d.billing.view(account, used, org ? org.caps.cards : 0));
+        }
+        if (path === "/v1/billing/checkout" && method === "POST") return json(await d.billing.checkout(account, ((await body(req)) as { plan?: unknown }).plan, email));
+        if (path === "/v1/billing/portal" && method === "POST") return json(await d.billing.portal(account));
+      } catch (e) {
+        if (e instanceof BillingError) return fail(e.code, e.message);
+        throw e;
+      }
+      return fail("not_found", "no such route");
+    }
 
     // Keys are managed by a signed-in person only: a key can't mint or revoke keys.
     if (path === "/v1/keys" || path.startsWith("/v1/keys/")) {
