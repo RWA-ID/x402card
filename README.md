@@ -835,6 +835,7 @@ Options: `--pace <ms>` between beats (default 1400, for screen recording), `--no
 ```sh
 npm test                 # policy engine, approvals, payee gate, Visa TAP, MCP protocol + full demo script (fake issuer)
 npm run typecheck
+npm run ci               # everything GitHub Actions runs: typecheck, Worker tests, build + test packages/*
 
 # Full stack locally, no Airwallex: in-memory issuer + throwaway admin token
 npx wrangler dev --var ISSUER:fake --var MCP_ADMIN_TOKEN:local-test
@@ -843,7 +844,9 @@ cd contracts && npx hardhat node &          # then, from the repo root:
 node scripts/e2e-resolver.ts                # resolver + gateway end to end on a local chain
 ```
 
-The test suite (27 tests) runs the whole demo against `FakeIssuer` ([`src/testing.ts`](src/testing.ts)), which enforces card controls the way the sandbox does: issue `researcher`, an allowed `pay` clears, a disallowed MCC is blocked before the issuer, a $25 top-up auto-approves, a $300 request escalates and is approved, and a second disallowed MCC attempt freezes the card. It also covers the payee gate (verified, lookalike, held then approved or denied, allow-lists, a second mismatch freezing the card, the real verifier against a fake ENS reader) and TAP (signing, the spec's verification steps, the RFC 8037 vector, Visa's reference verifier, checkout signing only after an approved payment).
+The Worker test suite runs the whole demo against `FakeIssuer` ([`src/testing.ts`](src/testing.ts)), which enforces card controls the way the sandbox does: issue `researcher`, an allowed `pay` clears, a disallowed MCC is blocked before the issuer, a $25 top-up auto-approves, a $300 request escalates and is approved, and a second disallowed MCC attempt freezes the card. It also covers the payee gate (verified, lookalike, held then approved or denied, allow-lists, a second mismatch freezing the card, the real verifier against a fake ENS reader) and TAP (signing, the spec's verification steps, the RFC 8037 vector, Visa's reference verifier, checkout signing only after an approved payment).
+
+`packages/` holds the npm workspaces: `@xcard/core` (code shared with the Worker), `@xcard/sdk` and `@xcard/cli` (`xcard`). They are skeletons until the SDK and CLI releases. CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every pull request and push to `main`, also bundles the Worker with `wrangler deploy --dry-run` and scans for leaked secrets. It never deploys: deploys stay manual.
 
 To try TAP locally, put a `TAP_PRIVATE_KEY` in `.dev.vars` (from `scripts/tap-keygen.ts`) and call `/demo-merchant/` with headers from `sign_request`.
 
@@ -871,6 +874,10 @@ src/
   batch.ts              CSV batches: preview, confirm, resumable job
   airwallex/issuing.ts  cardholders, cards, transactions
   airwallex/simulator.ts  every sandbox simulation call behind one interface
+packages/core/          @xcard/core: code shared by the Worker and the SDK
+packages/sdk/           @xcard/sdk
+packages/cli/           @xcard/cli (the xcard command)
+.github/                CI (typecheck, tests, package builds, Worker bundle, secret scan) + Dependabot
 contracts/              OffchainResolver.sol + Hardhat deploy
 scripts/                Airwallex checks, resolver e2e, IPFS pinning, TAP key generation
 site/www/               site (access.js = the request forms) + approvals page (static; served on x-card.dev, mirrored to IPFS), brand/ logos, og.png

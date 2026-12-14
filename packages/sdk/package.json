@@ -1,0 +1,17 @@
+{
+  "name": "@xcard/sdk",
+  "version": "0.0.0",
+  "description": "X Card SDK: issue and manage named cards, pay as an agent, verify agents as a merchant.",
+  "license": "MIT",
+  "type": "module",
+  "repository": { "type": "git", "url": "git+https://github.com/RWA-ID/x402card.git", "directory": "packages/sdk" },
+  "homepage": "https://x-card.dev",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "node --test 'src/**/*.test.ts'"
+  },
+  "dependencies": { "@xcard/core": "0.0.0" }
+}
