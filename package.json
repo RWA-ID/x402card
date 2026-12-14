@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.2.3",
-    "@x402identity/payee": "^0.2.0",
+    "@x402identity/payee": "^0.5.0",
     "viem": "^2.57.3",
     "@xcard/core": "0.0.0"
   },
