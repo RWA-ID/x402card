@@ -259,6 +259,25 @@
     <div data-fleet></div>
   </section>
 
+  <section class="block" data-app data-keys hidden>
+    <div class="block-head"><h2>API keys</h2><span class="count" data-keys-count></span></div>
+    <div class="batch">
+      <p class="batch-help">For the <span class="mono">@xcard/sdk</span>, the <span class="mono">xcard</span> CLI or your own backend, on <span class="mono">api.x-card.dev/v1</span>. A key acts as you, narrowed by its scopes. No key can approve a payment, unfreeze a card or loosen a policy: those stay with a person. <a href="https://github.com/RWA-ID/x402card#integrate-rest-api-v1-and-api-keys" target="_blank" rel="noopener">API reference</a></p>
+      <form class="keys-form" data-keys-form>
+        <label class="keys-name"><span class="ix-label">NAME</span><input data-keys-name maxlength="60" placeholder="billing-backend" autocomplete="off"></label>
+        <fieldset class="keys-scopes" data-keys-scopes><legend class="ix-label">SCOPES</legend></fieldset>
+        <div><button class="btn-sm" type="submit">Create key</button></div>
+      </form>
+      <p class="claim-err" data-keys-err role="alert"></p>
+      <div class="ix-token" data-keys-new hidden>
+        <div class="ix-token-h"><span>NEW KEY · SHOWN ONCE</span><button type="button" data-keys-copy>copy</button></div>
+        <code data-keys-value></code>
+        <div class="ix-token-n">Store it now: X Card keeps only a fingerprint and can't show it again.</div>
+      </div>
+      <div data-keys-list></div>
+    </div>
+  </section>
+
   <section class="block" data-app hidden>
     <div class="block-head"><h2>History</h2><span class="count" data-history-count></span></div>
     <div data-history></div>
