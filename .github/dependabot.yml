@@ -10,3 +10,6 @@ updates:
     ignore:
       # Pinned on purpose: 1.2.3 is the version the OAuth flow was tested on.
       - dependency-name: "@cloudflare/workers-oauth-provider"
+      # Node's types follow the Node we run (22); a major bump breaks the scripts.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]

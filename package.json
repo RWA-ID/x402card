@@ -15,16 +15,16 @@
     "pretest": "npm run -s build -w @xcard/core"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261005.1",
+    "@cloudflare/workers-types": "^5.20261209.1",
     "@types/node": "^22.20.5",
     "typescript": "^5.9.0",
-    "wrangler": "^4.147.0"
+    "wrangler": "^4.173.1"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.2.3",
-    "@x402identity/payee": "^0.2.0",
-    "viem": "^2.57.3",
-    "@xcard/core": "0.0.0"
+    "@x402identity/payee": "^0.5.0",
+    "@xcard/core": "0.0.0",
+    "viem": "^2.58.13"
   },
   "workspaces": [
     "packages/core",
