@@ -1,7 +1,7 @@
 {
   "name": "@xcard/cli",
-  "version": "0.0.0",
-  "description": "xcard: the X Card command line. Issue cards, run CSV batches, read policies, claim merchant names.",
+  "version": "0.1.0",
+  "description": "xcard: the X Card command line. Issue and manage cards, card programs and merchant names; pay for x402 checks in USDC on Base.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -14,7 +14,8 @@
     "xcard": "./dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "engines": {
     "node": ">=22"
@@ -24,6 +25,7 @@
     "test": "node --test 'src/**/*.test.ts'"
   },
   "dependencies": {
-    "@xcard/sdk": "0.1.0"
+    "@xcard/sdk": "0.1.0",
+    "viem": "^2.58.13"
   }
 }
