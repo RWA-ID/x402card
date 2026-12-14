@@ -48,6 +48,8 @@
       else if (k === "style") n.setAttribute("style", v);
       else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
       else if (k === "text") n.textContent = v;
+      // Boolean attributes: setAttribute("disabled", false) would still disable.
+      else if (typeof v === "boolean") n.toggleAttribute(k, v);
       else n.setAttribute(k, v);
     }
     for (const kid of kids) if (kid != null) n.append(kid);
@@ -513,13 +515,17 @@
 
     // Paying wallets.
     const wl = el("ul", { class: "program-wallets" });
+    const lastWallet = p.wallets.length === 1;
     for (const w of p.wallets) {
-      wl.append(el("li", {}, el("span", { class: "mono", text: w }), " ", el("button", { class: "btn-xs", type: "button", text: "Remove", onclick: async (e) => {
+      wl.append(el("li", {}, el("span", { class: "mono", text: w }), " ", el("button", { class: "btn-xs", type: "button", text: "Remove",
+        // With no paying wallet, every new card and renewal is refused: add the next wallet first.
+        disabled: lastWallet, title: lastWallet ? "Add another paying wallet first: with none, new cards and renewals can't be paid for." : "", onclick: async (e) => {
         if (e.target.dataset.armed !== "1") { e.target.dataset.armed = "1"; e.target.textContent = "Confirm remove"; return; }
         e.target.disabled = true;
         try { await api(`/v1/programs/${slug}/wallets/${w}`, { method: "DELETE" }); loadPrograms(); } catch (x) { err.textContent = x.message; e.target.disabled = false; }
       } })));
     }
+    if (lastWallet) wl.append(el("li", { class: "empty", text: "Your only paying wallet can't be removed: add the new one first, then remove this one." }));
     if (!p.wallets.length) wl.append(el("li", { class: "empty", text: "No paying wallet yet: add the Base wallet you'll pay for cards from." }));
     const addr = el("input", { placeholder: "0x… paying wallet on Base", maxlength: "42", autocomplete: "off", spellcheck: "false" });
     const sig = el("input", { placeholder: "0x… signature (or sign with your browser wallet)", autocomplete: "off", spellcheck: "false" });

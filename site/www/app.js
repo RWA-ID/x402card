@@ -519,7 +519,7 @@
     const Auth = window.XCardAuth;
     const signedIn = () => !!Auth?.session();
     const label = () => $$("[data-signup]").forEach((b) => {
-      b.textContent = signedIn() ? (b.classList.contains("btn-nav") ? "Open console" : "Open your console") : (b.classList.contains("btn-nav") ? "Create demo account" : "Create a demo account");
+      b.textContent = signedIn() ? (b.classList.contains("btn-nav") ? "Open console" : "Open your console") : (b.classList.contains("btn-nav") ? "Create account" : "Create an account");
     });
     label();
     $$("[data-signup]").forEach((b) => b.addEventListener("click", async () => {

@@ -22,7 +22,7 @@
   <div class="wrap">
     <div class="nav-left">
       <a href="index.html" class="wordmark" style="color:var(--text)" aria-label="X Card home"><img class="mark" src="brand/xcard-mark.svg" alt="" aria-hidden="true" width="48" height="48">X Card</a>
-      <div class="pill-sandbox">SANDBOX</div>
+      <div class="pill-sandbox" title="Card issuing in this console runs on a sandbox: no real money. Card programs are paid in real USDC on Base.">SANDBOX CARDS</div>
     </div>
     <div class="nav-links">
       <a href="index.html" class="hide-sm">Overview</a>
@@ -93,8 +93,8 @@
 
   <section class="signin" data-signin hidden>
     <h2>Sign in to the console</h2>
-    <p>A demo account takes an email and a 6-digit code: no password, no wallet. Issue cards to names, set their limits, and approve what their agents ask for. Sandbox money only.</p>
-    <div><button class="btn-primary" type="button" data-email-signin>Create a demo account or sign in</button></div>
+    <p>An account takes an email and a 6-digit code: no password, no wallet. Issue cards to names, set their limits, and approve what their agents ask for. Cards are a sandbox, no real money; card programs are paid in real USDC on Base.</p>
+    <div><button class="btn-primary" type="button" data-email-signin>Create an account or sign in</button></div>
     <div class="err" data-signin-err></div>
     <details class="op">
       <summary>Operator? Use the admin token</summary>
@@ -279,7 +279,7 @@
   </section>
 
   <section class="block" data-app data-programs hidden>
-    <div class="block-head"><h2>Card programs</h2><span class="count" data-programs-count></span></div>
+    <div class="block-head"><h2>Card programs <span class="pill-sandbox pill-live" title="Paid over x402 in real USDC on Base, to X Card's Safe">LIVE · USDC ON BASE</span></h2><span class="count" data-programs-count></span></div>
     <div class="batch">
       <p class="batch-help">For card issuers: give every card you issue an X Card name (<span class="mono">&lt;card&gt;.&lt;you&gt;.xcard.eth</span>), a public policy, approvals and a kill switch, paid per card over x402 in USDC on Base: <b>$1.00</b> for 3 months, <b>$1.75</b> for 6, <b>$3.00</b> for 12. Register your domain here (free), add the wallets you pay from, then call <span class="mono">POST /v1/x402/cards</span>. <a href="https://github.com/RWA-ID/x402card#card-programs-x-card-names-for-an-issuers-cards-paid-per-term" target="_blank" rel="noopener">How it works</a></p>
       <form class="keys-form" data-programs-claim>
@@ -321,7 +321,7 @@
       <a href="legal.html#disclaimer">Disclaimer</a>
       <a href="legal.html#privacy">Privacy</a>
       <a href="legal.html#terms">Terms</a>
-      <span>Sandbox demo, no real money.</span>
+      <span>Cards are a sandbox demo, no real money. Card programs are paid in real USDC on Base.</span>
     </div>
   </div>
 </footer>

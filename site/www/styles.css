@@ -84,6 +84,7 @@ button { font-family: inherit; }
 .nav-left { display: flex; align-items: center; gap: 12px; }
 .nav-left .wordmark { font-size: 17px; }
 .pill-sandbox { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.1em; color: var(--muted); border: 1px solid rgb(var(--ink) / 0.1); border-radius: 999px; padding: 3px 8px; }
+.pill-live { color: var(--success); border-color: color-mix(in oklch, var(--success) 40%, transparent); vertical-align: middle; margin-left: 8px; font-weight: 500; }
 .nav-links { display: flex; align-items: center; gap: clamp(12px, 3vw, 28px); font-size: 14px; }
 .nav-links a { color: var(--muted); }
 .nav-links a:hover { color: var(--text); }
