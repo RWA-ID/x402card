@@ -983,3 +983,14 @@ details.op p { font-size: 13px !important; }
 .keys-scopes { display: flex; flex-wrap: wrap; gap: 6px 14px; border: none; margin: 0; padding: 0; }
 .keys-scopes legend { margin-bottom: 6px; padding: 0; }
 .keys-scopes label { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px; color: var(--text); cursor: pointer; }
+
+/* Card programs (console) */
+.program { margin: 18px 0 26px; }
+.program .fleet-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.program-domain { color: var(--muted); font-weight: 400; }
+.program-wallets { list-style: none; padding: 0; margin: 6px 0 10px; display: grid; gap: 6px; }
+.program-wallets li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.program-add { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0 12px; }
+.program-add input { flex: 1 1 220px; min-width: 0; font: inherit; font-family: var(--mono); font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid rgb(var(--ink) / 0.14); border-radius: 10px; padding: 8px 12px; }
+.program-msg { display: block; font-size: 12px; color: var(--muted); white-space: pre-wrap; word-break: break-all; margin-bottom: 12px; }
+.program-msg:empty { display: none; }

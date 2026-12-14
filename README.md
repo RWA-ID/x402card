@@ -716,6 +716,12 @@ A card issuer can give every card it issues an X Card name (`<card>.<program>.xc
 3. **Renew.** `POST /v1/x402/cards/{name}/renew {term}` adds the term to the current end, not to today, so renewing early loses nothing. Any term can be picked each time.
 4. **Term end.** Webhooks go out 14 and 3 days before. At the end the card is frozen for a 14-day grace period; renewing brings it back as it was. After that its records stop being served, and the name is held 90 days for a renewal, then released.
 
+**Domain recheck.** Like merchant names, a program's domain proof is rechecked daily. After three misses in a row the program is suspended: its cards keep working, but new cards and renewals are refused (before any payment) until the proof is back, and the owner is told by email and webhook (`program.suspended`, `program.restored`).
+
+**Refunds.** If a card setup or renewal settles and then fails, the payment is recorded and emailed to X Card's ops inbox at once, then again daily until someone refunds it from the Safe and marks it resolved (`GET /api/x402/owed`, `POST /api/x402/owed/{tx}/resolve {note}`, admin token).
+
+The console at [x-card.dev/console](https://x-card.dev/console) has a **Card programs** section for all of the above: register the domain, add paying wallets (signed in the browser wallet), set the webhook, and see each card's term.
+
 A program that connected its own issuer account (below) has its cards issued there. Otherwise its cards are **attached**: X Card publishes the name and policy and runs approvals and freezes, and the issuer enforces on its own platform, told by webhook. Every webhook is a `POST` of `{type, card, at, …}` with `X-XCard-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>`; types are `card.created`, `card.renewed`, `card.policy`, `card.frozen`, `card.unfrozen`, `card.term_ending`, `card.term_ended`, `card.lapsed`, `card.released`.
 
 ## Integrate: platforms (approvals and oversight)

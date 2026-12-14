@@ -49,7 +49,7 @@ const ALL = new Set(Object.keys(SCOPES) as Scope[]);
 const STATUS: Record<string, number> = {
   unauthorized: 401,
   credentials_rejected: 422, in_use: 409, not_configured: 503, disconnected: 409, not_supported: 409,
-  not_verified: 422, needs_review: 409, bad_signature: 403, wrong_payer: 403, no_wallet: 409,
+  not_verified: 422, needs_review: 409, bad_signature: 403, wrong_payer: 403, no_wallet: 409, suspended: 409,
   forbidden: 403, not_holder: 403, not_approver: 403, not_email_approver: 403, approver_cannot_sign: 403, insufficient_scope: 403,
   not_found: 404,
   exists: 409, already_decided: 409, claimed: 409, busy: 409, frozen: 409, limit_reached: 409, too_many_keys: 409, policy_changed: 409,
@@ -282,6 +282,8 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
       const w = path.match(/^\/v1\/programs\/([a-z0-9-]+)\/wallets(?:\/(0x[0-9a-fA-F]{40}))?$/);
       if (w && !w[2] && method === "POST") return json(await d.programs.addWallet(email, w[1], await body(req)));
       if (w && w[2] && method === "DELETE") return json(await d.programs.removeWallet(email, w[1], w[2]));
+      const pc = path.match(/^\/v1\/programs\/([a-z0-9-]+)\/cards$/);
+      if (pc && method === "GET") return json({ cards: await d.programs.cards(email, pc[1]) });
       const h = path.match(/^\/v1\/programs\/([a-z0-9-]+)\/webhook$/);
       if (h && method === "PUT") return json(await d.programs.setWebhook(email, h[1], (await body(req)).url));
       return fail("not_found", "no such route; see /v1/openapi.json");

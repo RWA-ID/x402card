@@ -254,3 +254,67 @@ test("openapi: card setup and renew are paid with a dynamic price; program route
 async function nowOf(p: Programs) {
   return (p as unknown as { now(): number }).now();
 }
+
+test("recheck: three missed daily proofs suspend a program (no new cards or renewals); the proof back restores it", async () => {
+  const { progs, kv, dns, advance } = setup();
+  await seedProgram(kv);
+  const p = (await progs.get("acme"))!;
+  dns.set("_xcard.acme.com", [`xcard-verify=${p.token}`]);
+  // "t" isn't a valid proof token; give it a real one.
+  await kv.put("program:acme", JSON.stringify({ ...p, token: "0123456789abcdef0123456789abcdef" }));
+  dns.set("_xcard.acme.com", ["xcard-verify=0123456789abcdef0123456789abcdef"]);
+  assert.equal((await progs.recheckDue())[0].status, "active");
+  assert.deepEqual(await progs.recheckDue(), [], "at most daily");
+  dns.delete("_xcard.acme.com");
+  for (let i = 1; i <= 3; i++) {
+    advance(DAY);
+    const [r] = await progs.recheckDue();
+    assert.equal(r.status, i < 3 ? "active" : "suspended", `miss ${i}`);
+  }
+  await assert.rejects(progs.prepareSetup({ name: "e.acme.xcard.eth", term: 3, policy }), /suspended/);
+  dns.set("_xcard.acme.com", ["xcard-verify=0123456789abcdef0123456789abcdef"]);
+  advance(DAY);
+  assert.equal((await progs.recheckDue())[0].status, "active");
+  await progs.prepareSetup({ name: "e.acme.xcard.eth", term: 3, policy });
+});
+
+test("refunds: a settled payment whose work failed is recorded, mailed to ops, re-sent daily until resolved", async () => {
+  const { store, env } = setup();
+  const sent: { to: string; subject: string; text: string }[] = [];
+  let now = 1_800_000_000_000;
+  const progs = new Programs({
+    store,
+    probe: { txt: async () => [], wellKnown: async () => null },
+    svc: () => service(env, store),
+    slugFree: async () => true,
+    verifySignature: async () => true,
+    mintAgentToken: async () => "x4c_test",
+    mail: async (m) => { sent.push(m); },
+    alertTo: "ops@x-card.dev",
+    now: () => now,
+  });
+  await progs.owed({ success: true, transaction: "0xabc", amount: "1000000" }, payer.address, "f.acme.xcard.eth", "kv down");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, "ops@x-card.dev");
+  assert.match(sent[0].text, /f\.acme\.xcard\.eth: 1 USDC from 0x.*tx 0xabc/);
+  assert.equal(await progs.remindOwed(), 0, "not again the same day");
+  now += DAY;
+  assert.equal(await progs.remindOwed(), 1);
+  assert.equal(sent.length, 2);
+  await assert.rejects(progs.resolveOwed("0xabc", ""), /note/);
+  await progs.resolveOwed("0xabc", "refunded in 0xdef");
+  now += DAY;
+  assert.equal(await progs.remindOwed(), 0, "resolved: no more reminders");
+  assert.equal((await progs.listOwed()).length, 0);
+  assert.equal((await progs.listOwed(true))[0].resolved?.note, "refunded in 0xdef");
+});
+
+test("cards: a program's owner lists its cards with their terms", async () => {
+  const { progs, kv } = setup();
+  await seedProgram(kv);
+  await progs.setup(await progs.prepareSetup({ name: "g.acme.xcard.eth", term: 12, policy, issuer_ref: "r1" }));
+  const list = await progs.cards("ops@acme.com", "acme");
+  assert.equal(list.length, 1);
+  assert.deepEqual([list[0].name, list[0].status, list[0].issuer_ref, list[0].limit_tx], ["g.acme.xcard.eth", "active", "r1", "50"]);
+  await assert.rejects(progs.cards("other@x.com", "acme"), /isn't one of your/);
+});
