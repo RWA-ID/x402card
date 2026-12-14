@@ -35,6 +35,8 @@ export interface Priced {
   /** JSON Schema of the 200 body. */
   output: Record<string, unknown>;
   outputExample: Record<string, unknown>;
+  /** A parameterized route: catalogs list every concrete URL under routeTemplate (bazaar.md, "Dynamic Routes"). */
+  route?: { template: string; params: Record<string, string> };
 }
 
 const verdict = (extra: Record<string, unknown> = {}) => ({
@@ -113,7 +115,7 @@ export const PRICES: Record<string, Priced> = {
 export function bazaar(price: Priced) {
   return {
     info: {
-      input: { type: "http", method: "POST", bodyType: "json", body: price.example },
+      input: { type: "http", method: "POST", bodyType: "json", body: price.example, ...(price.route ? { pathParams: price.route.params } : {}) },
       output: { type: "json", example: price.outputExample },
     },
     schema: {
@@ -127,6 +129,7 @@ export function bazaar(price: Priced) {
             method: { type: "string", enum: ["POST"] },
             bodyType: { type: "string", enum: ["json"] },
             body: price.input,
+            ...(price.route ? { pathParams: { type: "object", additionalProperties: { type: "string" } } } : {}),
           },
           required: ["type", "method", "bodyType", "body"],
           additionalProperties: false,
@@ -135,6 +138,7 @@ export function bazaar(price: Priced) {
       },
       required: ["input"],
     },
+    ...(price.route ? { routeTemplate: price.route.template } : {}),
   };
 }
 

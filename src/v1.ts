@@ -113,7 +113,11 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
         if (hasPayment) throw e;
       }
       const term = (Number(b.term) in TERMS ? Number(b.term) : 3) as Term;
-      const price = cardPrice(renewing ? "renew" : "setup", term);
+      const price = {
+        ...cardPrice(renewing ? "renew" : "setup", term),
+        // One catalog entry for every card's renewal, not one per card.
+        ...(renewing ? { route: { template: "/v1/x402/cards/:name/renew", params: { name: decodeURIComponent(renewing[1]) } } } : {}),
+      };
       if (!hasPayment) return paid(req, d.x402, price, d.cors, async () => { throw new Error("unreachable: no payment"); });
       const prep = renewing
         ? await d.programs.prepareRenew(decodeURIComponent(renewing[1]), b)
