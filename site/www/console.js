@@ -119,7 +119,7 @@
     $("main").classList.add("signed-in");
     $("[data-signin]").hidden = true;
     $("[data-meta]").hidden = false;
-    $("[data-who]").textContent = me.admin ? "operator" : me.email;
+    $("[data-who]").textContent = me.admin ? "operator" : me.profile?.name ? `${me.profile.name} · ${me.email}` : me.email;
     document.querySelectorAll("[data-app]").forEach((n) => (n.hidden = false));
     $("[data-org]").hidden = !me.org;
     $("[data-batch]").hidden = !me.org;
@@ -130,11 +130,13 @@
     if (me.org) $("[data-pending-title]").textContent = "Waiting on approval";
     (configureIssue ??= initIssue())();
     load();
+    // Signing in swaps the tall sign-in view for the app: start at the top, not wherever the page was.
+    if (!location.hash || location.hash === "#") window.scrollTo({ top: 0, behavior: "instant" });
   }
 
   function initSignin() {
     $("[data-email-signin]").addEventListener("click", async () => {
-      const s = await Auth.open({ title: "Sign in to the console", sub: "Enter your email. We'll send a 6-digit code: no password, no wallet." });
+      const s = await Auth.open({ mode: "login" });
       if (s) { admin = ""; saveAdmin(""); start(); }
     });
     $("[data-signin-form]").addEventListener("submit", async (e) => {
@@ -339,11 +341,14 @@
     const names = new Set(mine.map((c) => c.name));
     const allowance = mine.reduce((sum, c) => sum + (Number(c.records?.["card.limit.monthly"]) || 0), 0);
     $("[data-org-name]").textContent = me.org.name;
-    $("[data-org-cards]").textContent = `${mine.length} of ${caps.cards}`;
+    $("[data-org-cards]").textContent = `${mine.length} of ${window.XCardPlans.cardsText(caps.cards)}`;
     $("[data-org-allow]").textContent = money(allowance);
     $("[data-org-pending]").textContent = String(approvals.filter((a) => a.status === "pending" && a.expiresAt > Date.now() && names.has(fullName(a.name))).length);
     $("[data-org-frozen]").textContent = String(mine.filter((c) => c.status === "frozen").length);
-    $("[data-org-caps]").textContent = `Per card: up to ${money(caps.tx)} per transaction, ${money(caps.daily)} a day, ${money(caps.monthly)} a month.`;
+    const cap = (n) => (n >= 1e8 ? "no cap" : money(n));
+    $("[data-org-caps]").textContent = caps.tx >= 1e8 && caps.daily >= 1e8 && caps.monthly >= 1e8
+      ? "Per card: no company cap; each card's own policy sets its limits."
+      : `Per card: up to ${cap(caps.tx)} per transaction, ${cap(caps.daily)} a day, ${cap(caps.monthly)} a month.`;
     $("[data-org-ops]").textContent = `Operators: ${me.org.operators.join(", ")}`;
   }
 
@@ -457,7 +462,15 @@
   }
 
   // ---------- plan (/v1/billing, Stripe) ----------
-  const PLAN_NAME = { free: "Free", team: "Team", business: "Business", enterprise: "Enterprise" };
+  const Plans = window.XCardPlans;
+  // Arriving from a pricing card on the home page: ?plan=team|business goes on to checkout.
+  const wantedPlan = (() => { const p = new URLSearchParams(location.search).get("plan"); return p === "team" || p === "business" ? p : null; })();
+  let wantedHandled = false;
+  const dropParams = (...keys) => {
+    const u = new URL(location.href);
+    keys.forEach((k) => u.searchParams.delete(k));
+    history.replaceState(null, "", u.pathname + u.search + u.hash);
+  };
   async function loadBilling() {
     const err = $("[data-billing-err]");
     err.textContent = "";
@@ -466,49 +479,83 @@
     try { b = await api("/v1/billing"); } catch { return; }
     $("[data-billing]").hidden = false;
     const forCompany = b.account.kind === "company";
-    $("[data-billing-count]").textContent = `${b.cards.used} of ${b.cards.limit} cards`;
-    $("[data-billing-help]").textContent = forCompany
-      ? `${b.account.name || b.account.slug} is on ${PLAN_NAME[b.plan]}: up to ${b.cards.limit} active cards. One plan covers every operator; any operator can change it.`
-      : `You're on ${PLAN_NAME[b.plan]}: up to ${b.cards.limit} active card${b.cards.limit === 1 ? "" : "s"} for your own account.`;
+    // A limit X Card set for the company above every plan (a contract, or the house account): Enterprise.
+    const custom = b.limit_source === "company" && b.cards.limit > 750;
+    const shown = custom ? "enterprise" : b.plan;
+    const plan = Plans.byId(shown);
+    const limitText = Plans.cardsText(b.cards.limit);
+    const until = b.period_end ? new Date(b.period_end).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "";
+
+    $("[data-billing-count]").textContent = forCompany ? `for ${b.account.name || b.account.slug}` : "your own account";
+    $("[data-billing-kind]").textContent = forCompany ? `Company plan · ${b.account.name || b.account.slug}` : "Personal plan";
+    $("[data-billing-name]").textContent = plan.name;
+    $("[data-billing-price]").textContent = custom ? "Custom limits" : plan.usd ? `$${plan.usd} / month` : "$0";
+    $("[data-billing-help]").textContent =
+      custom ? "Limits set by X Card for your company." :
+      b.limit_source === "company" ? `Your company keeps the ${limitText}-card limit it joined with. Team or Business raises it.` :
+      b.plan === "free" ? `${forCompany ? "Every operator shares these cards. " : ""}Need more cards? Upgrade below.` :
+      b.cancel_at_period_end && until ? `Ends ${until}. After that the Free limit applies.` :
+      until ? `Renews ${until}.${forCompany ? " Any operator can manage it." : ""}` : "";
+    $("[data-billing-used]").textContent = b.cards.used.toLocaleString("en-US");
+    $("[data-billing-limit]").textContent = limitText;
+    const pct = b.cards.limit >= 1e6 ? Math.min(100, b.cards.used ? 2 : 0) : Math.min(100, Math.round((b.cards.used / Math.max(1, b.cards.limit)) * 100));
+    const meter = $("[data-billing-meter]");
+    meter.style.width = pct + "%";
+    meter.classList.toggle("is-full", b.cards.used >= b.cards.limit);
+
+    const go = async (btn, path, body) => {
+      err.textContent = "";
+      const label = btn.textContent;
+      btn.disabled = true; btn.textContent = "Opening Stripe…";
+      try { location.assign((await api(path, { method: "POST", body: JSON.stringify(body || {}) })).url); return true; }
+      catch (x) { if (x.message !== "unauthorized") err.textContent = x.message; btn.disabled = false; btn.textContent = label; return false; }
+    };
+    const portalBtn = (text, cls = "btn-sm") => el("button", { class: cls, type: "button", text, onclick: (e) => go(e.target, "/v1/billing/portal") });
+    const act = $("[data-billing-act]");
+    act.textContent = "";
+    if (b.plan !== "free" && b.can_manage) act.append(portalBtn("Manage billing"));
+    else if (custom) act.append(el("a", { class: "btn-sm ghost", href: "mailto:hello@x-card.dev?subject=X%20Card%20Enterprise", text: "Contact us" }));
+    else act.append(el("button", { class: "btn-sm", type: "button", text: "Upgrade", onclick: () => { const d = $("[data-billing-compare]"); d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); } }));
 
     const note = $("[data-billing-note]");
-    const until = b.period_end ? new Date(b.period_end).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
     const returned = new URLSearchParams(location.search).get("billing") === "done";
     const msg =
       b.status === "past_due" ? "Your last payment didn't go through. Stripe will retry it; update your card in Manage billing to keep your limit." :
-      ["unpaid", "incomplete", "incomplete_expired"].includes(b.status) ? "Your plan isn't paid, so the free limit applies. Update your card in Manage billing." :
-      b.cancel_at_period_end && until ? `${PLAN_NAME[b.subscribed_plan]} ends on ${until}. After that the free limit applies; your cards keep working.` :
+      ["unpaid", "incomplete", "incomplete_expired"].includes(b.status) ? "Your plan isn't paid, so the Free limit applies. Update your card in Manage billing." :
       returned && b.plan === "free" ? "Payment received. Your plan switches on in a few seconds: reload this page." :
+      returned ? `You're on ${plan.name}. Thanks!` :
       "";
     note.textContent = msg;
     note.hidden = !msg;
-    if (returned && b.plan !== "free") history.replaceState(null, "", location.pathname + location.hash);
+    if (returned && b.plan !== "free") dropParams("billing");
 
-    const box = $("[data-billing-plans]");
-    box.textContent = "";
-    const go = async (btn, path, body) => {
-      err.textContent = "";
-      btn.disabled = true;
-      try { location.assign((await api(path, { method: "POST", body: JSON.stringify(body || {}) })).url); }
-      catch (x) { if (x.message !== "unauthorized") err.textContent = x.message; btn.disabled = false; }
-    };
-    const manage = (text, cls) => el("button", { class: cls, type: "button", text, onclick: (e) => go(e.target, "/v1/billing/portal") });
-    for (const p of b.plans) {
-      const current = p.id === b.plan;
-      let action;
-      if (p.id === "enterprise") action = el("a", { class: "btn-sm ghost", href: "mailto:hello@x-card.dev?subject=X%20Card%20Enterprise", text: "Contact us" });
-      else if (current && b.plan !== "free") action = manage("Manage billing", "btn-sm");
-      else if (current) action = el("span", { class: "plan-current", text: "Current plan" });
-      else if (p.id === "free") action = b.plan !== "free" ? manage("Cancel in Manage billing", "btn-sm ghost") : el("span");
-      else if (b.plan !== "free") action = manage(`Switch to ${PLAN_NAME[p.id]}`, "btn-sm ghost");
-      else action = el("button", { class: "btn-sm", type: "button", text: `Choose ${PLAN_NAME[p.id]}`, onclick: (e) => go(e.target, "/v1/billing/checkout", { plan: p.id }) });
-      const price = el("div", { class: "plan-price", text: p.usd_month === null ? "Custom" : `$${p.usd_month}` });
-      if (p.usd_month) price.append(el("span", { text: " / month" }));
-      box.append(el("div", { class: "plan" + (current ? " is-current" : "") },
-        el("div", { class: "plan-name", text: PLAN_NAME[p.id] }),
-        price,
-        el("div", { class: "plan-cards", text: typeof p.cards === "number" ? `Up to ${p.cards} active cards` : `${p.cards[0].toUpperCase()}${p.cards.slice(1)} active cards` }),
-        action));
+    // Free (and not on custom limits): the comparison starts open, so the upgrade is one click away.
+    $("[data-billing-compare]").open = !custom && b.plan === "free";
+    Plans.render($("[data-billing-plans]"), {
+      current: shown,
+      action: (p) => {
+        if (p.id === shown) return b.plan !== "free" && b.can_manage ? portalBtn("Manage billing", "btn-sm ghost") : el("span", { class: "plan-current", text: "Current plan" });
+        if (p.id === "enterprise") return el("a", { class: "btn-sm ghost", href: "mailto:hello@x-card.dev?subject=X%20Card%20Enterprise", text: "Contact us" });
+        if (custom) return null;
+        if (p.id === "free") return b.plan !== "free" ? portalBtn("Downgrade in Manage billing", "btn-sm ghost") : null;
+        if (b.plan !== "free") return portalBtn(`Switch to ${p.name}`, "btn-sm ghost");
+        return el("button", { class: "btn-sm", type: "button", text: `Upgrade to ${p.name}`, onclick: (e) => go(e.target, "/v1/billing/checkout", { plan: p.id }) });
+      },
+    });
+
+    // Came from a pricing card: straight on to Stripe Checkout, once.
+    if (wantedPlan && !wantedHandled) {
+      wantedHandled = true;
+      dropParams("plan");
+      if (custom || b.plan !== "free") {
+        note.textContent = custom ? "Your company is on custom limits already: nothing to buy." : `You're already on ${plan.name}. To change plans, use Manage billing.`;
+        note.hidden = false;
+      } else if (b.enabled) {
+        note.textContent = `Taking you to Stripe to start ${Plans.byId(wantedPlan).name}…`;
+        note.hidden = false;
+        const btn = $(`[data-billing-plans] [data-plan="${wantedPlan}"] button`);
+        if (btn && !(await go(btn, "/v1/billing/checkout", { plan: wantedPlan }))) note.hidden = true;
+      }
     }
   }
 
@@ -780,7 +827,7 @@
     const blk = $("[data-issue-block]");
     const mine = cards.filter((c) => (me.org ? c.org === me.org.slug : c.issued_by_me)).length;
     const allowed = me.org ? caps?.cards : caps?.perAccount;
-    $("[data-issue-left]").textContent = me.admin || !caps ? "" : `${Math.max(0, allowed - mine)} of ${allowed} left`;
+    $("[data-issue-left]").textContent = me.admin || !caps ? "" : (allowed >= 1e6 ? "no card limit" : `${Math.max(0, allowed - mine)} of ${allowed} left`);
     const first = (me.org ? !mine : none) && !me.admin;
     blk.classList.toggle("first", first);
     $("[data-issue-title]").textContent = me.org ? `Issue a card for ${me.org.name}` : first ? "Issue your first card" : "Issue a card";

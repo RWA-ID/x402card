@@ -42,6 +42,7 @@ import { b64, fromB64, tapSigner, type TapSigner } from "@xcard/core";
 import { verifyTap } from "@xcard/core";
 import { handleV1 } from "./v1.ts";
 import { Billing, stripeApi } from "./billing.ts";
+import { getProfile, saveProfile } from "./profile.ts";
 import { MerchantError, Merchants, liveProbe } from "./merchants.ts";
 import { Connections } from "./issuers/connections.ts";
 import { x402Config } from "./x402.ts";
@@ -447,9 +448,14 @@ export default {
     if (path.startsWith("/auth/") && req.method === "POST") {
       try {
         const auth = emailAuth(env, store);
-        const b = (await req.json().catch(() => ({}))) as { email?: unknown; code?: unknown };
+        const b = (await req.json().catch(() => ({}))) as { email?: unknown; code?: unknown; name?: unknown; company?: unknown };
         if (path === "/auth/email/start") return json(await auth.start(b.email, req.headers.get("CF-Connecting-IP") ?? "local"));
-        if (path === "/auth/email/verify") return json(await auth.verify(b.email, b.code));
+        if (path === "/auth/email/verify") {
+          const s = await auth.verify(b.email, b.code);
+          // Creating an account: the name and company typed in the sign-up form, kept only once the code proves the email.
+          const profile = await saveProfile(store, s.email, { name: b.name, company: b.company });
+          return json({ ...s, ...(profile ? { profile: { name: profile.name ?? null, company: profile.company ?? null } } : {}) });
+        }
         if (path === "/auth/signout") {
           await auth.signOut(bearer(req));
           return json({ ok: true });
@@ -704,11 +710,16 @@ async function accountApi(req: Request, path: string, env: Env, store: Store, em
   const svc = service(env, store);
   try {
     if (path === "/api/me" && req.method === "GET") {
-      const org = await store.orgOf(email);
+      const [org, p] = await Promise.all([store.orgOf(email), getProfile(store, email)]);
+      const profile = { name: p?.name ?? null, company: p?.company ?? null };
       // caps.cards / caps.perAccount carry the plan's card limit (billing.ts).
       return json(org
-        ? { email, caps: { ...org.caps, cards: await svc.orgCardLimit(org) }, org: { slug: org.slug, name: org.name, operators: org.operators } }
-        : { email, caps: { ...DEMO_CARDS, perAccount: await svc.accountCardLimit(email) } });
+        ? { email, profile, caps: { ...org.caps, cards: await svc.orgCardLimit(org) }, org: { slug: org.slug, name: org.name, operators: org.operators } }
+        : { email, profile, caps: { ...DEMO_CARDS, perAccount: await svc.accountCardLimit(email) } });
+    }
+    if (path === "/api/profile" && req.method === "POST") {
+      const p = await saveProfile(store, email, (await req.json().catch(() => ({}))) as { name?: unknown; company?: unknown });
+      return json({ name: p?.name ?? null, company: p?.company ?? null });
     }
     const n = path.match(/^\/api\/names\/([^/]+)$/);
     if (n && req.method === "GET") {

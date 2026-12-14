@@ -245,3 +245,26 @@ test("Stripe signatures: any v1 may match, old ones are refused", async () => {
   assert.equal(await verifyStripeSignature(WHSEC, `t=${t},v1=${good}`, body + " ", t * 1000), false);
   assert.equal(await verifyStripeSignature(WHSEC, null, body, t * 1000), false);
 });
+
+test("sign-up keeps name and company, which name the Stripe customer; a company limit above the plans is reported as such", async () => {
+  const { env } = makeEnv();
+  await call(env, "POST", "/auth/email/start", { email: "maria@prof.test" });
+  const m = [...sent].reverse().find((s) => s.to[0] === "maria@prof.test")!;
+  const code = m.text.match(/(\d{3}) (\d{3})/)!.slice(1).join("");
+  const v = await call(env, "POST", "/auth/email/verify", { email: "maria@prof.test", code, name: "  Maria\u0000 Lopez ", company: "Acme\nInc" });
+  assert.deepEqual(v.body.profile, { name: "Maria Lopez", company: "Acme Inc" });
+  const me = v.body.token;
+  assert.deepEqual((await call(env, "GET", "/api/me", undefined, me)).body.profile, { name: "Maria Lopez", company: "Acme Inc" });
+  // A later log-in without the fields keeps them.
+  const again = await signIn(env, "maria@prof.test");
+  assert.equal((await call(env, "GET", "/api/me", undefined, again)).body.profile.name, "Maria Lopez");
+  await call(env, "POST", "/v1/billing/checkout", { plan: "team" }, me);
+  assert.equal(stripe.sessions.at(-1)!.integration_identifier, "xcard_console_plans_hwqzmkte");
+
+  await call(env, "POST", "/api/orgs", { slug: "bigco", name: "BigCo", operators: ["ops@bigco.test"], caps: { cards: 1_000_000_000 } }, "admin-token");
+  const ops = await signIn(env, "ops@bigco.test");
+  const view = (await call(env, "GET", "/v1/billing", undefined, ops)).body;
+  assert.equal(view.limit_source, "company");
+  assert.equal(view.cards.limit, 1_000_000_000);
+  assert.equal((await call(env, "GET", "/v1/billing", undefined, me)).body.limit_source, "plan");
+});

@@ -39,9 +39,10 @@
       <a href="#uses" class="hide-sm hide-md">Use cases</a>
       <a href="#beat-payee" class="hide-sm hide-md">Trust</a>
       <a href="#connect" class="hide-sm">Connect</a>
-      <a href="#companies" class="hide-sm">Companies</a>
-      <a href="#merchants" class="hide-sm">Merchants</a>
-      <a href="console.html" class="hide-sm">Console</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#companies" class="hide-sm hide-md">Companies</a>
+      <a href="#merchants" class="hide-sm hide-md">Merchants</a>
+      <button class="nav-login" type="button" data-login>Log in</button>
       <button class="btn-nav" data-signup>Create account</button>
     </div>
   </div>
@@ -530,6 +531,18 @@ claude mcp add --transport http xcard \
   </div>
 </section>
 
+<section id="pricing" class="section">
+  <div class="wrap">
+    <div class="section-copy" style="max-width:680px">
+      <div class="kicker"><span class="n">→</span><span>Pricing</span></div>
+      <h2>Start free. Pay as your fleet grows.</h2>
+      <p class="body">Every plan has the whole product: a public ENS policy on every card, human approvals, the MCP connector, the API, SDK and CLI. Plans differ only in how many active cards you run. A company plan covers all its operators.</p>
+    </div>
+    <div data-pricing></div>
+    <p class="pricing-fine">Prices in USD, billed monthly by Stripe; tax is added where it applies. Change plans or cancel any time. Card programs for issuers are paid per card in USDC: <a href="#companies">see Companies</a>.</p>
+  </div>
+</section>
+
 <section id="companies" class="section">
   <div class="wrap access">
     <div class="section-copy" style="max-width:680px">
@@ -718,6 +731,7 @@ claude mcp add --transport http xcard \
 </footer>
 
 <script src="auth.js" defer></script>
+<script src="plans.js" defer></script>
 <script src="app.js" defer></script>
 <script src="access.js" defer></script>
 </body>
