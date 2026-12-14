@@ -10,9 +10,10 @@
   "vars": {
     // x402card.eth's ETH address before the resolver switch; served by the gateway.
     "PARENT_ADDR": "0x5A578eDdD28Bac066464BB2462ff052a65103602",
-    // x402 payouts (src/x402.ts): the same 2-of-3 Safe, deployed on Base too. Paid endpoints stay
-    // off until X402_FACILITATOR_URL is set as well.
+    // x402 payouts (src/x402.ts): the same 2-of-3 Safe, deployed on Base too, settled by
+    // Coinbase's facilitator (secret CDP_API_KEY_SECRET; without it paid endpoints stay off).
     "X402_PAY_TO": "0x5A578eDdD28Bac066464BB2462ff052a65103602",
+    "X402_CDP_KEY_ID": "ad405c78-2788-4fd8-852a-f4646311b8ff",
     // Base address for DELEGATE cardholders; +<label>-<ts> is appended.
     "CARDHOLDER_EMAIL": "agents@x402card.dev",
     // Returned to agents with escalated funding requests.
@@ -36,6 +37,6 @@
     // OAuth clients, grants and tokens (hashed; props encrypted) for MCP clients.
     { "binding": "OAUTH_KV", "id": "ebfa28d0bffd4d2eb6c438aef68b31c6" }
   ]
-  // Secrets (wrangler secret put): GATEWAY_SIGNER_KEY, AWX_CLIENT_ID, AWX_API_KEY, MCP_ADMIN_TOKEN, APPROVAL_SECRET,
+  // Secrets (wrangler secret put): GATEWAY_SIGNER_KEY, AWX_CLIENT_ID, AWX_API_KEY, MCP_ADMIN_TOKEN, APPROVAL_SECRET, CDP_API_KEY_SECRET, CONNECTIONS_KEY,
   // ETH_RPC_URL, TAP_PRIVATE_KEY, RESEND_API_KEY. Optional var OPERATORS: wallets that may connect an MCP client to every card.
 }

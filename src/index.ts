@@ -70,6 +70,9 @@ export interface Env {
   X402_PAY_TO?: string;
   X402_FACILITATOR_URL?: string;
   X402_FACILITATOR_AUTH?: string;
+  /** Coinbase CDP facilitator: the API key id (var) and its Ed25519 secret (secret). */
+  X402_CDP_KEY_ID?: string;
+  CDP_API_KEY_SECRET?: string;
   /** Visa TAP signing key: an Ed25519 private JWK (scripts/tap-keygen.ts). */
   TAP_PRIVATE_KEY?: string;
   /** Local dev only (`wrangler dev --var ISSUER:fake`): in-memory issuer instead of Airwallex. */

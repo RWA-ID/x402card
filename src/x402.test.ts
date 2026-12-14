@@ -75,6 +75,7 @@ test("x402: paid -> verified, worked, settled, receipt returned", async () => {
   assert.equal(JSON.parse(atob(ok.headers.get("PAYMENT-RESPONSE")!)).transaction, "0xtx");
   assert.deepEqual(calls.map((c) => c.path), ["verify", "settle"]);
   assert.equal(calls[0].auth, "Bearer fac-key");
+  assert.equal(calls[1].auth, "Bearer fac-key");
   assert.equal(calls[0].body.paymentRequirements.payTo, SAFE);
   assert.deepEqual(calls[0].body.paymentPayload, { x402Version: 2, payload: { signature: "0xsig" } });
 
@@ -101,4 +102,27 @@ test("x402: an invalid payment or a failed settle returns 402 and no result", as
 test("x402: off without a facilitator", async () => {
   const off = await call("/v1/x402/policy-check", { name: "pc.xcard.eth", amount: 10, currency: "USD", mcc: "5734" }, {}, base as unknown as Env);
   assert.equal(off.status, 503);
+});
+
+test("x402: Coinbase's facilitator gets a fresh EdDSA JWT per call, scoped to the URI", async () => {
+  const { x402Config } = await import("./x402.ts");
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const seed = privateKey.export({ format: "jwk" }).d!;
+  const pub = publicKey.export({ format: "jwk" }).x!;
+  const raw = Buffer.concat([Buffer.from(seed, "base64url"), Buffer.from(pub, "base64url")]);
+  const cfg = x402Config({ X402_PAY_TO: SAFE, X402_CDP_KEY_ID: "kid-1", CDP_API_KEY_SECRET: raw.toString("base64") })!;
+  assert.equal(cfg.facilitatorUrl, "https://api.cdp.coinbase.com/platform/v2/x402");
+  const a = (await cfg.auth!("POST", cfg.facilitatorUrl + "/verify")).slice(7);
+  const b = (await cfg.auth!("POST", cfg.facilitatorUrl + "/verify")).slice(7);
+  assert.notEqual(a, b, "a new nonce each time");
+  const [h, p, sig] = a.split(".");
+  const header = JSON.parse(Buffer.from(h, "base64url").toString());
+  const claims = JSON.parse(Buffer.from(p, "base64url").toString());
+  assert.equal(header.alg, "EdDSA");
+  assert.equal(header.kid, "kid-1");
+  assert.deepEqual([claims.sub, claims.iss, claims.aud[0], claims.uri], ["kid-1", "cdp", "cdp_service", "POST api.cdp.coinbase.com/platform/v2/x402/verify"]);
+  assert.equal(claims.exp - claims.nbf, 120);
+  const { verify } = await import("node:crypto");
+  assert.ok(verify(null, Buffer.from(`${h}.${p}`), publicKey, Buffer.from(sig, "base64url")), "signed by the key");
 });

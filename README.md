@@ -691,7 +691,7 @@ Agent tokens (`x4c_…`) work on `/v1` too: their own card only, `cards:read` + 
 
 ## Paid checks over x402 (USDC on Base)
 
-Three checks are sold per call over [x402](https://github.com/x402-foundation/x402), no account needed. They settle in USDC on Base to X Card's 2-of-3 Safe (`0x5A578eDdD28Bac066464BB2462ff052a65103602`). `GET /v1/x402` lists them with their exact payment terms.
+Three checks are sold per call over [x402](https://github.com/x402-foundation/x402), no account needed. They settle in USDC on Base to X Card's 2-of-3 Safe (`0x5A578eDdD28Bac066464BB2462ff052a65103602`), through Coinbase's x402 facilitator. `GET /v1/x402` lists them with their exact payment terms.
 
 | Endpoint | Price | Answers |
 |---|---|---|
