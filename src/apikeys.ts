@@ -14,6 +14,7 @@ export const SCOPES = {
   "batches:write": "issue cards from a CSV (company operators only)",
   "payments:write": "pay, request funding and sign agent requests for the key's cards, like an agent token",
   "merchants:write": "claim and verify merchant names, set their origins and payout wallets",
+  "programs:write": "register a card program (an issuer's namespace), its paying wallets and its webhook",
 } as const;
 export type Scope = keyof typeof SCOPES;
 export const DEFAULT_SCOPES: Scope[] = ["cards:read", "cards:write"];

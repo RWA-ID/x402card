@@ -22,6 +22,7 @@ import type { AuthorizationControls } from "./airwallex/issuing.ts";
 import { PARENT, newToken, proofInstructions, proveDomain, registrableDomain, slugCandidates, type Probe } from "./merchants.ts";
 import { ServiceError, type CardService, type ChargeResult, type Issuer } from "./service.ts";
 import type { Org, Store } from "./store.ts";
+import type { Priced } from "./x402.ts";
 
 export const TERMS = {
   3: { months: 3, amount: "1000000" },
@@ -35,6 +36,54 @@ export const REMIND_DAYS = [14, 3] as const;
 export const MAX_WALLETS = 5;
 /** A program's cards carry the issuer's own limits; X Card funds nothing, so its caps don't bind. */
 const PROGRAM_CAPS = { tx: 1e9, daily: 1e9, monthly: 1e9, cards: 1e9 };
+
+const policySchema = {
+  type: "object",
+  description: "The card's public policy (published as its ENS text records). Limits in the card's currency.",
+  properties: {
+    limit_tx: { type: "number", description: "Most per payment" },
+    limit_monthly: { type: "number", description: "Most per calendar month" },
+    limit_daily: { type: "number" },
+    currencies: { type: "string", description: "Comma-separated ISO 4217; USD if left out" },
+    mcc_allow: { type: "string", description: "Comma-separated merchant category codes; empty = any" },
+    payee: { type: "string", enum: ["any", "verified-or-escalate", "verified-only"] },
+    payee_allow: { type: "string" },
+    approver: { type: "string", description: "Email, ENS name or address that approves anything over the limits" },
+  },
+  required: ["limit_tx", "limit_monthly", "approver"],
+};
+
+/** The x402 terms of a card setup or renewal for one term. */
+export function cardPrice(kind: "setup" | "renew", term: Term): Priced {
+  const months = TERMS[term].months;
+  const termProp = { type: "integer", enum: [3, 6, 12], description: "Months: 3 ($1.00), 6 ($1.75) or 12 ($3.00)" };
+  return kind === "setup"
+    ? {
+        amount: TERMS[term].amount,
+        description: `Set up an X Card name and public policy for a card your program issues, ${months} months included`,
+        input: {
+          type: "object",
+          properties: {
+            name: { type: "string", description: "<card>.<program>.xcard.eth; the program must be registered with the paying wallet" },
+            term: termProp,
+            policy: policySchema,
+            issuer_ref: { type: "string", description: "Your own id for the card, echoed in webhooks" },
+          },
+          required: ["name", "term", "policy"],
+        },
+        example: { name: "agent-7.acme.xcard.eth", term, policy: { limit_tx: 50, limit_monthly: 500, approver: "ops@acme.com" }, issuer_ref: "card_123" },
+        output: { type: "object", properties: { card: { type: "object" }, term_months: { type: "integer" }, term_ends_at: { type: "string" }, agent_token: { type: "string" } }, required: ["card", "term_ends_at", "agent_token"] },
+        outputExample: { card: { name: "agent-7.acme.xcard.eth", status: "active" }, term_months: term, term_ends_at: "2027-03-14T18:00:00.000Z", agent_token: "x4c_…" },
+      }
+    : {
+        amount: TERMS[term].amount,
+        description: `Renew an X Card program card for ${months} more months, from its current end`,
+        input: { type: "object", properties: { term: termProp }, required: ["term"] },
+        example: { term },
+        output: { type: "object", properties: { name: { type: "string" }, term_months: { type: "integer" }, term_ends_at: { type: "string" }, restored: { type: "boolean" } }, required: ["name", "term_ends_at"] },
+        outputExample: { name: "agent-7.acme.xcard.eth", term_months: term, term_ends_at: "2027-06-14T18:00:00.000Z", restored: false },
+      };
+}
 
 export interface Program {
   slug: string;
@@ -318,6 +367,27 @@ export class Programs {
       }
     }
     return done;
+  }
+
+  /** One paid setup or renewal per card at a time: refused before settling, so nobody pays twice. */
+  async lock(name: string) {
+    const key = `plock:${name}`;
+    if (await this.d.store.kvGet(key)) return false;
+    await this.d.store.kvPut(key, { at: this.now() }, 120);
+    return true;
+  }
+  unlock(name: string) { return this.d.store.kvDelete(`plock:${name}`); }
+
+  /** A payment that settled but whose work failed: kept for a refund. */
+  async owed(receipt: Record<string, unknown>, payer: string | undefined, name: string, why: string) {
+    const tx = String(receipt.transaction ?? crypto.randomUUID());
+    await this.d.store.kvPut(`x402owed:${tx}`, { receipt, payer, name, why, at: this.now() });
+  }
+
+  /** Public: a program's namespace, domain, paying wallets and prices. */
+  publicView(p: Program) {
+    const { webhook: _w, ...v } = this.view(p);
+    return v;
   }
 
   // ---------- webhooks ----------

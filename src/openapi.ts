@@ -2,6 +2,7 @@
 // x402scan look) and /v1/openapi.json. The SDK's types follow it.
 import { SCOPES } from "./apikeys.ts";
 import { PRICES } from "./x402.ts";
+import { TERMS, cardPrice } from "./programs.ts";
 
 const err = { $ref: "#/components/responses/Error" };
 const name = { name: "name", in: "path", required: true, schema: { type: "string" }, description: "Card name, e.g. maria.acme.xcard.eth" };
@@ -29,16 +30,20 @@ const policy = {
 };
 
 /** A paid operation, as x402scan's discovery spec wants it: x-payment-info, a 402, input and output schemas. */
-function paidOp(key: string, p: (typeof PRICES)[string]) {
+const usd = (atomic: string) => (Number(atomic) / 1e6).toFixed(6);
+const termPrices = Object.entries(TERMS).map(([k, t]) => `${k} months $${Number(t.amount) / 1e6}`).join(", ");
+
+function paidOp(key: string, p: (typeof PRICES)[string], o: { tag?: string; price?: object; description?: string; parameters?: object[] } = {}) {
   return {
     operationId: key.replace(/-(.)/g, (_, c: string) => c.toUpperCase()),
     summary: `Paid (x402): ${p.description}`,
-    description: `$${Number(p.amount) / 1e6} in USDC on Base per call, paid with x402 (PAYMENT-SIGNATURE). The receipt comes back in PAYMENT-RESPONSE.`,
-    tags: ["Paid checks"],
+    description: o.description ?? `$${Number(p.amount) / 1e6} in USDC on Base per call, paid with x402 (PAYMENT-SIGNATURE). The receipt comes back in PAYMENT-RESPONSE.`,
+    tags: [o.tag ?? "Paid checks"],
+    ...(o.parameters ? { parameters: o.parameters } : {}),
     // Open to anyone who pays: x-payment-info marks it paid, [] says no token is needed.
     security: [],
     "x-payment-info": {
-      price: { mode: "fixed", currency: "USD", amount: (Number(p.amount) / 1e6).toFixed(6) },
+      price: o.price ?? { mode: "fixed", currency: "USD", amount: usd(p.amount) },
       protocols: [{ x402: {} }],
     },
     requestBody: { required: true, content: { "application/json": { schema: p.input, example: p.example } } },
@@ -59,7 +64,7 @@ export function openapi(origin: string) {
       description:
         "Programmable spending for people and AI agents. Every card has an ENS name whose text records are its public policy. Keys tighten; humans loosen: no token can decide an approval, unfreeze a card or loosen a policy without the approver.",
       "x-guidance":
-        "Three paid checks, x402 in USDC on Base, no account: POST /v1/x402/payee-check {name, origin, network?, pay_to?} before paying a merchant checks that its ENS name lists that checkout origin and payout address ($0.01); POST /v1/x402/policy-check {name, amount, currency, mcc} says whether a payment passes an X Card card's public policy ($0.005); POST /v1/x402/tap-verify {url, method?, headers} verifies a Visa Trusted Agent Protocol signature on an agent's request ($0.005). A request without payment gets 402 with the terms. Bad input is refused before verify, so it is never charged. Free: GET /v1/policy/{name} reads a card's policy, GET /v1/x402 lists prices. Everything else needs a bearer token (an API key from x-card.dev/console).",
+        "Three paid checks, x402 in USDC on Base, no account: POST /v1/x402/payee-check {name, origin, network?, pay_to?} before paying a merchant checks that its ENS name lists that checkout origin and payout address ($0.01); POST /v1/x402/policy-check {name, amount, currency, mcc} says whether a payment passes an X Card card's public policy ($0.005); POST /v1/x402/tap-verify {url, method?, headers} verifies a Visa Trusted Agent Protocol signature on an agent's request ($0.005). A request without payment gets 402 with the terms. Bad input is refused before verify, so it is never charged. Free: GET /v1/policy/{name} reads a card's policy, GET /v1/x402 lists prices. For card issuers: POST /v1/x402/cards {name, term, policy} gives a card an X Card name and public policy for 3, 6 or 12 months ($1, $1.75, $3), paid by a wallet registered to the issuer's program (register free at /v1/programs/claims); POST /v1/x402/cards/{name}/renew {term} extends it. Everything else needs a bearer token (an API key from x-card.dev/console).",
       contact: { name: "X Card", email: "hello@x-card.dev", url: "https://x-card.dev" },
     },
     servers: [{ url: origin }],
@@ -147,6 +152,39 @@ export function openapi(origin: string) {
       },
       "/v1/x402": { get: op("Paid endpoints and their x402 terms (USDC on Base)", null, { security: [] }) },
       ...Object.fromEntries(Object.entries(PRICES).map(([k, p]) => [`/v1/x402/${k}`, { post: paidOp(k, p) }])),
+      "/v1/x402/cards": {
+        post: paidOp("card-setup", cardPrice("setup", 3), {
+          tag: "Card programs",
+          price: { mode: "dynamic", currency: "USD", min: usd(TERMS[3].amount), max: usd(TERMS[12].amount) },
+          description: `For card issuers: give a card your program issues an X Card name, public policy, approvals and a kill switch. Priced by term (${termPrices}), USDC on Base, settled before the card is made. The paying wallet must be registered to the program (POST /v1/programs/claims, then /wallets); a wrong payer is refused before anything is charged.`,
+        }),
+      },
+      "/v1/x402/cards/{name}/renew": {
+        post: paidOp("card-renew", cardPrice("renew", 3), {
+          tag: "Card programs",
+          price: { mode: "dynamic", currency: "USD", min: usd(TERMS[3].amount), max: usd(TERMS[12].amount) },
+          description: `Extend a program card from its current end (${termPrices}). A card frozen or unpublished because its term ended comes back as it was. Paid by one of the program's wallets.`,
+          parameters: [name],
+        }),
+      },
+      "/v1/programs": { get: op("Your card programs", "programs:write") },
+      "/v1/programs/claims": {
+        post: op("Start a card program: claim your domain; returns the DNS TXT record or well-known file that proves it", "programs:write", { requestBody: jsonBody({ type: "object", required: ["domain"], properties: { domain: { type: "string" } } }) }),
+      },
+      "/v1/programs/claims/{id}/verify": { post: op("Check the proof; your namespace <slug>.xcard.eth is yours", "programs:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
+      "/v1/programs/{slug}": { get: op("A card program's public view: namespace, domain, paying wallets, term prices", null, { security: [], parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }] }) },
+      "/v1/programs/{slug}/wallet-message": {
+        get: op("The text a paying wallet signs to join a program", null, { security: [], parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }, { name: "address", in: "query", required: true, schema: { type: "string" } }] }),
+      },
+      "/v1/programs/{slug}/wallets": {
+        post: op("Add a paying wallet (Base) with its signature of the wallet message", "programs:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }], requestBody: jsonBody({ type: "object", required: ["address", "signature"], properties: { address: { type: "string" }, signature: { type: "string" } } }) }),
+      },
+      "/v1/programs/{slug}/wallets/{address}": {
+        delete: op("Remove a paying wallet", "programs:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }, { name: "address", in: "path", required: true, schema: { type: "string" } }] }),
+      },
+      "/v1/programs/{slug}/webhook": {
+        put: op("Set the webhook for card events (signed X-XCard-Signature: t=…,v1=HMAC-SHA256(secret, \"t.body\")); the secret is returned once", "programs:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }], requestBody: jsonBody({ type: "object", required: ["url"], properties: { url: { type: "string" } } }) }),
+      },
       "/v1/batches": { post: op("Preview a CSV of cards (company operators); nothing is issued until start", "batches:write", { requestBody: jsonBody({ type: "object", required: ["csv"], properties: { csv: { type: "string" } } }) }) },
       "/v1/batches/{id}": { get: op("A batch's progress", "batches:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
       "/v1/batches/{id}/start": { post: op("Start issuing a previewed batch", "batches:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },

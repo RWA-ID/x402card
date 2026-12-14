@@ -699,7 +699,24 @@ Three checks are sold per call over [x402](https://github.com/x402-foundation/x4
 | `POST /v1/x402/tap-verify` `{url, method?, headers}` | $0.005 | Is this agent request's Visa TAP signature valid, fresh and not replayed? |
 | `POST /v1/x402/policy-check` `{name, amount, currency, mcc}` | $0.005 | Would this payment pass the card's public policy? |
 
-A call without payment gets `402` with the terms in `PAYMENT-REQUIRED` (x402 v2; `X-PAYMENT` from v1 clients is accepted too). X Card checks the input first, so a bad request is a free `400`; then it has the facilitator verify the payment, does the check, settles, and returns the receipt in `PAYMENT-RESPONSE`. If the check fails or the settlement fails, nothing is charged and no result is returned.
+A call without payment gets `402` with the terms in `PAYMENT-REQUIRED` and the body (x402 v2, with the Bazaar extension; `X-PAYMENT` from v1 clients is accepted too). With a payment, X Card checks the input first, so a bad request is a free `400`; then it has the facilitator verify the payment, does the check, settles, and returns the receipt in `PAYMENT-RESPONSE`. If the check fails or the settlement fails, nothing is charged and no result is returned. The API is described at [`/openapi.json`](https://api.x-card.dev/openapi.json); the checks are listed on x402scan and agentic.market.
+
+## Card programs: X Card names for an issuer's cards, paid per term
+
+A card issuer can give every card it issues an X Card name (`<card>.<program>.xcard.eth`), a public policy, human approvals and a kill switch, paying per card over x402. No contract and no account to keep; X Card never holds the money.
+
+| Term | Price (USDC on Base) | Per month |
+|---|---|---|
+| 3 months | $1.00 | $0.33 |
+| 6 months | $1.75 | $0.29 |
+| 12 months | $3.00 | $0.25 |
+
+1. **Register, free, once.** `POST /v1/programs/claims {domain}` returns a DNS TXT record (or a `/.well-known/xcard.json` file) that proves the domain; `POST /v1/programs/claims/{id}/verify` checks it and makes `<slug>.xcard.eth` the program's namespace. Then add each wallet the program pays from: sign the text from `GET /v1/programs/{slug}/wallet-message?address=0x…` and `POST /v1/programs/{slug}/wallets {address, signature}`. Optionally `PUT /v1/programs/{slug}/webhook {url}`. These need a signed-in session or an API key with the `programs:write` scope.
+2. **Set up a card, paid.** `POST /v1/x402/cards {name, term, policy, issuer_ref?}`. **The paying wallet is the credential:** only a wallet registered to the program can create or renew names in its namespace, so nobody can pay to impersonate an issuer. The payer is checked after the facilitator verifies the payment and before it settles; a wrong payer, a taken name or a bad policy is refused and nothing is charged. Card setup settles *before* the card is made, because a card can't be unmade; if making it fails after that, the payment is recorded for a refund. It returns the card, the term's end and an agent token.
+3. **Renew.** `POST /v1/x402/cards/{name}/renew {term}` adds the term to the current end, not to today, so renewing early loses nothing. Any term can be picked each time.
+4. **Term end.** Webhooks go out 14 and 3 days before. At the end the card is frozen for a 14-day grace period; renewing brings it back as it was. After that its records stop being served, and the name is held 90 days for a renewal, then released.
+
+A program that connected its own issuer account (below) has its cards issued there. Otherwise its cards are **attached**: X Card publishes the name and policy and runs approvals and freezes, and the issuer enforces on its own platform, told by webhook. Every webhook is a `POST` of `{type, card, at, …}` with `X-XCard-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>`; types are `card.created`, `card.renewed`, `card.policy`, `card.frozen`, `card.unfrozen`, `card.term_ending`, `card.term_ended`, `card.lapsed`, `card.released`.
 
 ## Integrate: platforms (approvals and oversight)
 

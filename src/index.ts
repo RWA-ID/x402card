@@ -362,6 +362,7 @@ export default {
         origin: url.origin,
         cors: CORS,
         merchants: merchants(env, store),
+        programs: programs(env, store, () => service(env, store, url.origin)),
         connections: connections(env, store),
         x402: x402Config(env),
         async payeeCheck(name, origin, network, payTo) {
@@ -544,6 +545,8 @@ export default {
     ctx.waitUntil(advanceRunning(svc, store));
     // A few merchant names a minute, each at most daily: a lapsed domain loses its listing.
     ctx.waitUntil(merchants(env, store).recheckDue().catch(() => undefined));
+    // Card program terms: reminders, term-end freezes, lapses and releases.
+    ctx.waitUntil(programs(env, store, () => svc).sweep().catch(() => undefined));
   },
 } satisfies ExportedHandler<Env>;
 
