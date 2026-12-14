@@ -311,7 +311,7 @@ export default {
       }
     }
 
-    if (path === "/v1" || path.startsWith("/v1/")) {
+    if (path === "/v1" || path.startsWith("/v1/") || path === "/openapi.json") {
       return handleV1(req, path, {
         store,
         svc: service(env, store, url.origin),

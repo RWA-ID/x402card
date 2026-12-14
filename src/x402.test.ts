@@ -126,3 +126,50 @@ test("x402: Coinbase's facilitator gets a fresh EdDSA JWT per call, scoped to th
   const { verify } = await import("node:crypto");
   assert.ok(verify(null, Buffer.from(`${h}.${p}`), publicKey, Buffer.from(sig, "base64url")), "signed by the key");
 });
+
+test("x402scan: a bare probe (no body, no payment) gets the 402 with a Bazaar input description", async () => {
+  const before = calls.length;
+  for (const k of ["payee-check", "tap-verify", "policy-check"]) {
+    const r = await worker.fetch(new Request(`https://w/v1/x402/${k}`, { method: "POST" }), env);
+    assert.equal(r.status, 402, k);
+    const body = (await r.json()) as any;
+    const header = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(r.headers.get("PAYMENT-REQUIRED")!), (c) => c.charCodeAt(0))));
+    assert.deepEqual(body, header, "body and header agree (UTF-8)");
+    assert.equal(body.resource.url, `https://w/v1/x402/${k}`);
+    assert.equal(body.resource.serviceName, "X Card");
+    assert.match(body.accepts[0].amount, /^\d+$/, "atomic units");
+    const bz = body.extensions.bazaar;
+    assert.deepEqual([bz.info.input.type, bz.info.input.method, bz.info.input.bodyType], ["http", "POST", "json"]);
+    assert.ok(Object.keys(bz.info.input.body).length > 0, "an example body");
+    const bodySchema = bz.schema.properties.input.properties.body;
+    for (const req of bodySchema.required) assert.ok(req in bz.info.input.body, `${k}: example has ${req}`);
+  }
+  assert.equal(calls.length, before, "no facilitator call for an unpaid probe");
+});
+
+test("x402scan: /openapi.json declares each paid route with x-payment-info, a 402 and schemas; nothing else is unclassified", async () => {
+  const r = await worker.fetch(new Request("https://w/openapi.json"), env);
+  assert.equal(r.status, 200);
+  const doc = (await r.json()) as any;
+  assert.ok(doc.info.title && doc.info.version && doc.info["x-guidance"]);
+  assert.equal(doc.info.contact.email, "hello@x-card.dev");
+  const prices: Record<string, string> = { "payee-check": "0.010000", "tap-verify": "0.005000", "policy-check": "0.005000" };
+  for (const [k, amount] of Object.entries(prices)) {
+    const op = doc.paths[`/v1/x402/${k}`].post;
+    assert.deepEqual(op["x-payment-info"], { price: { mode: "fixed", currency: "USD", amount }, protocols: [{ x402: {} }] });
+    assert.ok(op.responses["402"]);
+    assert.ok(op.requestBody.content["application/json"].schema.properties);
+    assert.ok(op.responses["200"].content["application/json"].schema.properties);
+  }
+  // Mirrors @agentcash/discovery's inferAuthMode: every operation must be paid, public or apiKey.
+  const schemes = doc.components.securitySchemes;
+  for (const [path, ops] of Object.entries<any>(doc.paths)) {
+    for (const [m, op] of Object.entries<any>(ops)) {
+      const sec = op.security ?? doc.security ?? [];
+      const apiKey = sec.some((req: object) => Object.keys(req).some((n) => schemes[n]?.type === "apiKey"));
+      const mode = op["x-payment-info"] ? (apiKey ? "apiKey+paid" : "paid") : Array.isArray(op.security) && op.security.length === 0 ? "unprotected" : apiKey ? "apiKey" : undefined;
+      assert.ok(mode && mode !== "apiKey+paid", `${m.toUpperCase()} ${path} classifies as ${mode}`);
+      if (path.startsWith("/v1/x402/") && m === "post") assert.equal(mode, "paid", path);
+    }
+  }
+});

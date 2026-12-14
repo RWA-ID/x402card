@@ -1,5 +1,7 @@
-// OpenAPI 3.1 description of /v1, served at /v1/openapi.json. The SDK's types follow it.
+// OpenAPI 3.1 description of /v1, served at /openapi.json (where x402 catalogs such as
+// x402scan look) and /v1/openapi.json. The SDK's types follow it.
 import { SCOPES } from "./apikeys.ts";
+import { PRICES } from "./x402.ts";
 
 const err = { $ref: "#/components/responses/Error" };
 const name = { name: "name", in: "path", required: true, schema: { type: "string" }, description: "Card name, e.g. maria.acme.xcard.eth" };
@@ -26,6 +28,28 @@ const policy = {
   },
 };
 
+/** A paid operation, as x402scan's discovery spec wants it: x-payment-info, a 402, input and output schemas. */
+function paidOp(key: string, p: (typeof PRICES)[string]) {
+  return {
+    operationId: key.replace(/-(.)/g, (_, c: string) => c.toUpperCase()),
+    summary: `Paid (x402): ${p.description}`,
+    description: `$${Number(p.amount) / 1e6} in USDC on Base per call, paid with x402 (PAYMENT-SIGNATURE). The receipt comes back in PAYMENT-RESPONSE.`,
+    tags: ["Paid checks"],
+    // Open to anyone who pays: x-payment-info marks it paid, [] says no token is needed.
+    security: [],
+    "x-payment-info": {
+      price: { mode: "fixed", currency: "USD", amount: (Number(p.amount) / 1e6).toFixed(6) },
+      protocols: [{ x402: {} }],
+    },
+    requestBody: { required: true, content: { "application/json": { schema: p.input, example: p.example } } },
+    responses: {
+      "200": { description: "Result; the settlement receipt is in PAYMENT-RESPONSE", content: { "application/json": { schema: p.output, example: p.outputExample } } },
+      "400": err,
+      "402": { description: "Payment Required: terms in the PAYMENT-REQUIRED header and the body", content: { "application/json": { schema: { type: "object" } } } },
+    },
+  };
+}
+
 export function openapi(origin: string) {
   return {
     openapi: "3.1.0",
@@ -34,15 +58,21 @@ export function openapi(origin: string) {
       version: "1.0.0",
       description:
         "Programmable spending for people and AI agents. Every card has an ENS name whose text records are its public policy. Keys tighten; humans loosen: no token can decide an approval, unfreeze a card or loosen a policy without the approver.",
+      "x-guidance":
+        "Three paid checks, x402 in USDC on Base, no account: POST /v1/x402/payee-check {name, origin, network?, pay_to?} before paying a merchant checks that its ENS name lists that checkout origin and payout address ($0.01); POST /v1/x402/policy-check {name, amount, currency, mcc} says whether a payment passes an X Card card's public policy ($0.005); POST /v1/x402/tap-verify {url, method?, headers} verifies a Visa Trusted Agent Protocol signature on an agent's request ($0.005). A request without payment gets 402 with the terms. Bad input is refused before verify, so it is never charged. Free: GET /v1/policy/{name} reads a card's policy, GET /v1/x402 lists prices. Everything else needs a bearer token (an API key from x-card.dev/console).",
+      contact: { name: "X Card", email: "hello@x-card.dev", url: "https://x-card.dev" },
     },
     servers: [{ url: origin }],
     security: [{ bearer: [] }],
     components: {
       securitySchemes: {
+        // Declared as an apiKey in the Authorization header (value "Bearer <token>") so x402
+        // catalogs class these routes as key-protected rather than probing them for a 402.
         bearer: {
-          type: "http",
-          scheme: "bearer",
-          description: `An API key (xk_…, made from a signed-in session), an agent token (x4c_…, one card) or a session (xs_…). Key scopes: ${Object.entries(SCOPES).map(([k, v]) => `${k} (${v})`).join("; ")}.`,
+          type: "apiKey",
+          in: "header",
+          name: "Authorization",
+          description: `"Bearer <token>": an API key (xk_…, made from a signed-in session), an agent token (x4c_…, one card) or a session (xs_…). Key scopes: ${Object.entries(SCOPES).map(([k, v]) => `${k} (${v})`).join("; ")}.`,
         },
       },
       responses: {
@@ -116,9 +146,7 @@ export function openapi(origin: string) {
         delete: op("Disconnect (refused while cards are on it)", null),
       },
       "/v1/x402": { get: op("Paid endpoints and their x402 terms (USDC on Base)", null, { security: [] }) },
-      "/v1/x402/payee-check": { post: { ...op("Paid (x402): does this origin and payTo belong to the named merchant?", null, { security: [], requestBody: jsonBody({ type: "object", required: ["name", "origin"], properties: { name: { type: "string" }, origin: { type: "string" }, network: { type: "string" }, pay_to: { type: "string" } } }) }), responses: { "200": ok("Result; receipt in PAYMENT-RESPONSE"), "402": ok("Payment required: terms in PAYMENT-REQUIRED"), "4XX": err } } },
-      "/v1/x402/tap-verify": { post: { ...op("Paid (x402): verify an agent request's Visa TAP signature", null, { security: [], requestBody: jsonBody({ type: "object", required: ["url", "headers"], properties: { url: { type: "string" }, method: { type: "string" }, headers: { type: "object", additionalProperties: { type: "string" } } } }) }), responses: { "200": ok("Verdict"), "402": ok("Payment required"), "4XX": err } } },
-      "/v1/x402/policy-check": { post: { ...op("Paid (x402): would this payment pass the card's public policy?", null, { security: [], requestBody: jsonBody({ type: "object", required: ["name", "amount", "currency", "mcc"], properties: { name: { type: "string" }, amount: { type: "number" }, currency: { type: "string" }, mcc: { type: "string" } } }) }), responses: { "200": ok("Result"), "402": ok("Payment required"), "4XX": err } } },
+      ...Object.fromEntries(Object.entries(PRICES).map(([k, p]) => [`/v1/x402/${k}`, { post: paidOp(k, p) }])),
       "/v1/batches": { post: op("Preview a CSV of cards (company operators); nothing is issued until start", "batches:write", { requestBody: jsonBody({ type: "object", required: ["csv"], properties: { csv: { type: "string" } } }) }) },
       "/v1/batches/{id}": { get: op("A batch's progress", "batches:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
       "/v1/batches/{id}/start": { post: op("Start issuing a previewed batch", "batches:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
