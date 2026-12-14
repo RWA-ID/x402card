@@ -1,0 +1,167 @@
+// The versioned REST API (/v1), for the SDK, the CLI and anyone's backend.
+// Every card operation runs through McpServer.run, the same code the MCP tools
+// use, so REST and MCP can never disagree about who may do what.
+//
+// Who can call:
+//   xk_…  an API key (apikeys.ts): the person who made it, narrowed by its scopes
+//   x4c_… an agent token: one card, as its agent (payments)
+//   xs_…  an email session (the console, `xcard login`): the person, all scopes
+//   the admin token: everything (operator only)
+// Public, no token: GET /v1/openapi.json, GET /v1/policy/:name.
+import { publicRecords } from "@xcard/core";
+import { ApiKeyError, SCOPES, apiKeyFor, createApiKey, listApiKeys, revokeApiKey, type Scope } from "./apikeys.ts";
+import { McpServer, authenticate, type Caller } from "./mcp.ts";
+import { emailCards } from "./oauth/access.ts";
+import { openapi } from "./openapi.ts";
+import { describeError, fullName, normalizeLabel, type CardService } from "./service.ts";
+import type { Store } from "./store.ts";
+
+export interface V1Deps {
+  store: Store;
+  svc: CardService;
+  adminToken: string;
+  /** The email behind a console session token (xs_…), or null. */
+  sessionEmail(token: string): Promise<string | null>;
+  origin: string;
+  cors: Record<string, string>;
+}
+
+type Who =
+  | { caller: Caller; scopes: Set<Scope>; email?: string; via: "key" | "session" | "agent" | "admin" };
+
+const ALL = new Set(Object.keys(SCOPES) as Scope[]);
+
+const STATUS: Record<string, number> = {
+  unauthorized: 401,
+  forbidden: 403, not_holder: 403, not_approver: 403, not_email_approver: 403, approver_cannot_sign: 403, insufficient_scope: 403,
+  not_found: 404,
+  exists: 409, already_decided: 409, claimed: 409, busy: 409, frozen: 409, limit_reached: 409, too_many_keys: 409, policy_changed: 409,
+  internal: 500,
+};
+const statusOf = (code: string) => STATUS[code] ?? (code.startsWith("airwallex_") ? 502 : 400);
+
+export async function handleV1(req: Request, path: string, d: V1Deps): Promise<Response> {
+  const json = (data: unknown, status = 200) =>
+    new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", ...d.cors } });
+  const fail = (code: string, message: string) => json({ error: { code, message } }, statusOf(code));
+  const method = req.method;
+
+  // Awaited here so a rejected handler lands in the catch below.
+  try {
+    return await route();
+  } catch (e) {
+    if (e instanceof ApiKeyError) return fail(e.code, e.message);
+    if (e instanceof BodyError) return fail("bad_input", e.message);
+    const err = describeError(e);
+    return fail(err.code, err.message);
+  }
+
+  async function route(): Promise<Response> {
+    // Public.
+    if (path === "/v1/openapi.json" && method === "GET") return json(openapi(d.origin));
+    const pol = path.match(/^\/v1\/policy\/([a-z0-9.-]+)$/);
+    if (pol && method === "GET") {
+      const label = normalizeLabel(pol[1]);
+      const records = publicRecords(await d.store.getRecords(label));
+      return records ? json({ name: fullName(label), records }) : fail("not_found", `${fullName(label)} has no card`);
+    }
+
+    const token = (req.headers.get("Authorization") ?? "").match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
+    if (!token) return fail("unauthorized", "send Authorization: Bearer <API key, agent token or session>");
+
+    // Keys are managed by a signed-in person only: a key can't mint or revoke keys.
+    if (path === "/v1/keys" || path.startsWith("/v1/keys/")) {
+      const email = await d.sessionEmail(token);
+      if (!email) return fail("unauthorized", "API keys are managed from a signed-in session (the console or `xcard login`), not with a key");
+      if (path === "/v1/keys" && method === "GET") return json({ keys: await listApiKeys(d.store, email), scopes: SCOPES });
+      if (path === "/v1/keys" && method === "POST") return json(await createApiKey(d.store, email, (await body(req)) as { name?: unknown; scopes?: unknown }), 201);
+      const k = path.match(/^\/v1\/keys\/([0-9a-f]{8})$/);
+      if (k && method === "DELETE") {
+        await revokeApiKey(d.store, email, k[1]);
+        return json({ revoked: k[1] });
+      }
+      return fail("not_found", "no such route");
+    }
+
+    const who = await identify(token, d);
+    if (!who) return fail("unauthorized", "unknown or revoked token");
+    const mcp = new McpServer(d.svc, d.store, who.caller, d.origin);
+    const run = async (tool: string, args: Record<string, unknown>, scope: Scope, status = 200) => {
+      if (!who.scopes.has(scope)) return fail("insufficient_scope", `this key lacks the ${scope} scope`);
+      // ui_only holds what the MCP keeps out of the model's view (a new card's agent token);
+      // a REST caller is the person or system that asked for it, so it gets it.
+      // note is guidance for a model in a chat; REST callers get data only.
+      const { ui_only, note: _note, ...data } = await mcp.run(tool, args);
+      return json({ ...data, ...(ui_only as object | undefined) }, status);
+    };
+
+    if (path === "/v1/me" && method === "GET") {
+      return json({
+        via: who.via,
+        ...(who.email ? { email: who.email } : {}),
+        ...(who.caller.kind === "agent" ? { card: fullName(who.caller.label) } : {}),
+        scopes: [...who.scopes],
+        ...(who.email ? { org: orgView(await d.store.orgOf(who.email)) } : {}),
+      });
+    }
+
+    if (path === "/v1/cards" && method === "GET") return run("list_cards", {}, "cards:read");
+    if (path === "/v1/cards" && method === "POST") {
+      const b = await body(req);
+      return run("issue_card", { ...b, submit: true }, "cards:write", 201);
+    }
+    const card = path.match(/^\/v1\/cards\/([a-z0-9.-]+)(\/[a-z-]+)?$/);
+    if (card) {
+      const name = card[1];
+      const sub = card[2] ?? "";
+      if (sub === "" && method === "GET") return run("get_card", { name }, "cards:read");
+      if (sub === "/transactions" && method === "GET") return run("list_transactions", { name }, "cards:read");
+      if (sub === "/policy" && method === "PATCH") return run("update_policy", { ...(await body(req)), name }, "cards:write");
+      if (sub === "/freeze" && method === "POST") return run("freeze", { ...(await body(req)), name }, "cards:write");
+      if (sub === "/unfreeze") return fail("forbidden", "unfreezing is for a person in the console, never an API key");
+      if (sub === "/pay" && method === "POST") return run("pay", { ...(await body(req)), name }, "payments:write");
+      if (sub === "/funding" && method === "POST") return run("request_funding", { ...(await body(req)), name }, "payments:write");
+      if (sub === "/sign-request" && method === "POST") return run("sign_request", { ...(await body(req)), name }, "payments:write");
+    }
+    const appr = path.match(/^\/v1\/approvals\/([0-9a-f-]{36})$/);
+    if (appr) {
+      if (method === "GET") return run("get_approval", { approval_id: appr[1] }, "cards:read");
+      return fail("forbidden", "approvals are decided by the approver on the approval page, never with a token");
+    }
+    if (path === "/v1/batches" && method === "POST") return run("issue_cards", { csv: (await body(req)).csv }, "batches:write", 201);
+    const batch = path.match(/^\/v1\/batches\/([0-9a-f-]{36})(\/start)?$/);
+    if (batch && method === "GET" && !batch[2]) return run("issue_cards", { batch_id: batch[1] }, "batches:write");
+    if (batch && method === "POST" && batch[2]) return run("issue_cards", { batch_id: batch[1], submit: true }, "batches:write");
+
+    return fail("not_found", "no such route; see /v1/openapi.json");
+  }
+}
+
+async function identify(token: string, d: V1Deps): Promise<Who | null> {
+  const key = await apiKeyFor(d.store, token);
+  if (key) return { caller: await ownerCaller(key.email, d.store), scopes: new Set(key.scopes as Scope[]), email: key.email, via: "key" };
+  if (token.startsWith("xs_")) {
+    const email = await d.sessionEmail(token);
+    return email ? { caller: await ownerCaller(email, d.store), scopes: ALL, email, via: "session" } : null;
+  }
+  const caller = await authenticate(new Request("https://x/", { headers: { Authorization: `Bearer ${token}` } }), d.store, d.adminToken);
+  if (!caller) return null;
+  if (caller.kind === "admin") return { caller, scopes: ALL, via: "admin" };
+  // An agent token is its card's agent: it reads its card and pays, nothing else.
+  return { caller, scopes: new Set<Scope>(["cards:read", "payments:write"]), via: "agent" };
+}
+
+/** Same reach as the connector's "All my cards" grant for an email, worked out live. */
+async function ownerCaller(email: string, store: Store): Promise<Caller> {
+  return { kind: "owner", email, labels: (await emailCards(email, store)).map((c) => c.label) };
+}
+
+const orgView = (o: { slug: string; name: string } | null) => (o ? { slug: o.slug, name: o.name } : null);
+
+class BodyError extends Error {}
+async function body(req: Request): Promise<Record<string, unknown>> {
+  if (!req.body) return {};
+  const b = await req.json().catch(() => { throw new BodyError("body must be JSON"); });
+  if (!b || typeof b !== "object" || Array.isArray(b)) throw new BodyError("body must be a JSON object");
+  return b as Record<string, unknown>;
+}

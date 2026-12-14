@@ -9,8 +9,8 @@ import { CardService } from "./service.ts";
 import { Store } from "./store.ts";
 import { FakeIssuer, MemoryKV } from "./testing.ts";
 import { ensApproverAuth } from "./policy/approver.ts";
-import { planChanges } from "./policy/changes.ts";
-import { parseRecords, PolicyError } from "./policy/records.ts";
+import { planChanges } from "@xcard/core";
+import { parseRecords, PolicyError } from "@xcard/core";
 import { precheckPayment, toAuthorizationControls } from "./policy/engine.ts";
 
 const ADMIN = "admin-token";

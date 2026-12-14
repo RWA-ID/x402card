@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { AirwallexClient, AirwallexError, newRequestId } from "../src/airwallex/client.ts";
 import { createCard, createDelegateCardholder, getCard, listTransactions } from "../src/airwallex/issuing.ts";
 import { AirwallexSandboxSimulator } from "../src/airwallex/simulator.ts";
-import { parseRecords } from "../src/policy/records.ts";
+import { parseRecords } from "@xcard/core";
 import { toAuthorizationControls } from "../src/policy/engine.ts";
 
 function loadDevVars(): Record<string, string> {

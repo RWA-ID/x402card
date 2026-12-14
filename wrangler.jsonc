@@ -2,6 +2,8 @@
   "name": "x402card",
   // OAuth for MCP clients around the app (src/index.ts).
   "main": "src/worker.ts",
+  // The Worker imports @xcard/core (packages/core); build it so a deploy never bundles a stale dist.
+  "build": { "command": "npm run -s build -w @xcard/core" },
   "compatibility_date": "2026-10-01",
   // global_fetch_strictly_public: OAuth client metadata documents are fetched from public hosts only.
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],

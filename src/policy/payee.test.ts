@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { EnsReader } from "@x402identity/payee";
 import { decidePayee, ensPayeeChecker, type PayeeCheck } from "./payee.ts";
 import { newPendingApproval, signApproval, verifyApproval } from "./approvals.ts";
-import { PolicyError, parseRecords, toRecords, type CardPolicy } from "./records.ts";
+import { PolicyError, parseRecords, toRecords, type CardPolicy } from "@xcard/core";
 
 const NOW = 1_800_000_000n;
 const YEAR = 365n * 24n * 3600n;

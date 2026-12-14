@@ -50,6 +50,7 @@ The policy is enforced twice: by X Card before anything is sent, and by the card
 - [Integrate: agents (MCP)](#integrate-agents-over-mcp)
 - [Integrate: read policy from any ENS client](#integrate-read-a-cards-policy-from-any-ens-client)
 - [Demo accounts and email approvals](#demo-accounts-and-email-approvals)
+- [Integrate: REST API v1 and API keys](#integrate-rest-api-v1-and-api-keys)
 - [Integrate: platforms (approvals API)](#integrate-platforms-approvals-and-oversight)
 - [Integrate: bring your own card issuer](#integrate-bring-your-own-card-issuer)
 - [Compatibility](#compatibility)
@@ -280,7 +281,7 @@ A frozen card signs nothing (`frozen`), and a deployment without a key returns `
    (`@signature-params` is the `Signature-Input` member verbatim, without the `sig2=` label.)
 6. Reject a nonce you've seen in the last 8 minutes.
 
-[`src/tap/verify.ts`](src/tap/verify.ts) implements these steps (with the nonce claimed only after the signature verifies, so a forged request can't burn a real agent's nonce). The Worker's `/demo-merchant/*` runs it:
+[`packages/core/src/tap/verify.ts`](packages/core/src/tap/verify.ts) implements these steps (with the nonce claimed only after the signature verifies, so a forged request can't burn a real agent's nonce). The Worker's `/demo-merchant/*` runs it:
 
 ```sh
 curl -s https://api.x-card.dev/demo-merchant/checkout \
@@ -310,7 +311,7 @@ Visa's published spec and its reference implementation disagree in a few places.
 | signature base | sample includes `sig2=` in `@signature-params` | `Signature-Input` verbatim minus `sig2=` | RFC 9421 form, the same as the reference code |
 | key lookup | `GET /keys?keyID=` → JWK | `GET {registry}/keys/{keyId}` → `{key_id, algorithm, public_key}` | serves both |
 
-[`src/tap/tap.test.ts`](src/tap/tap.test.ts) runs every X Card signature through a line-for-line port of the reference merchant's verifier, checks the RFC 8037 thumbprint test vector, and covers replay, wrong host or path, expired and future timestamps, unknown keys and other dictionary members.
+[`packages/core/src/tap/tap.test.ts`](packages/core/src/tap/tap.test.ts) runs every X Card signature through a line-for-line port of the reference merchant's verifier, checks the RFC 8037 thumbprint test vector, and covers replay, wrong host or path, expired and future timestamps, unknown keys and other dictionary members.
 
 ### Not yet
 
@@ -551,7 +552,7 @@ Wallet extensions don't inject into the chat's sandboxed frame in Claude.ai, so 
 
 ### Changing the policy
 
-`update_policy` takes only what changes, validates the result as a whole (`card.limit.tx ≤ card.limit.daily ≤ card.limit.monthly`), and classifies each change ([`src/policy/changes.ts`](src/policy/changes.ts)):
+`update_policy` takes only what changes, validates the result as a whole (`card.limit.tx ≤ card.limit.daily ≤ card.limit.monthly`), and classifies each change ([`packages/core/src/changes.ts`](packages/core/src/changes.ts)):
 
 | Change | Tightens | Loosens |
 |---|---|---|
@@ -621,6 +622,45 @@ Endpoints (no token for the first two; `Authorization: Bearer xs_…` for the re
 | `GET` | `/api/approvals` | | Requests on the account's cards or naming it as approver, each with `can_decide` |
 | `POST` | `/api/approvals/:id` | `{ "approve": true \| false }` | Decide, as the email approver |
 | `POST` | `/api/cards/:name/unfreeze` | | Unfreeze one of the account's cards |
+
+## Integrate: REST API v1 and API keys
+
+`https://api.x-card.dev/v1` is the stable API for your backend, the SDK and the CLI. The full spec is at [`/v1/openapi.json`](https://api.x-card.dev/v1/openapi.json). Every card call runs through the same code as the MCP tools, so REST and MCP grant exactly the same things.
+
+**Keys.** Sign in (console or `xcard login`), then make a key from that session. A key can't make or revoke keys.
+
+```sh
+curl -X POST https://api.x-card.dev/v1/keys -H "Authorization: Bearer $XCARD_SESSION" \
+  -H "Content-Type: application/json" -d '{"name":"billing-backend","scopes":["cards:read","cards:write"]}'
+# → { "key": "xk_…", "id": "…", "scopes": [...] }   the key is shown once
+```
+
+A key acts as the person who made it, worked out live: it reaches the cards that person's email reaches now. Scopes narrow it:
+
+| Scope | Allows |
+|---|---|
+| `cards:read` | list cards, read a card, its transactions and approvals |
+| `cards:write` | issue, freeze, change policy (loosening still waits for the approver) |
+| `batches:write` | CSV batches (company operators only) |
+| `payments:write` | pay, request funding, TAP signatures for the key's cards, like an agent token |
+
+Default: `cards:read` + `cards:write`. At most 10 keys per account; `DELETE /v1/keys/:id` revokes one at once. Only a SHA-256 of each key is stored.
+
+**Keys tighten; humans loosen.** No token, whatever its scopes, decides an approval, unfreezes a card or loosens a policy without the approver.
+
+| Method | Path | Scope |
+|---|---|---|
+| `GET` | `/v1/policy/:name` | public |
+| `GET` | `/v1/me` | any token |
+| `GET` / `POST` | `/v1/cards` | `cards:read` / `cards:write` |
+| `GET` | `/v1/cards/:name`, `/v1/cards/:name/transactions` | `cards:read` |
+| `PATCH` | `/v1/cards/:name/policy` | `cards:write` |
+| `POST` | `/v1/cards/:name/freeze` | `cards:write` |
+| `POST` | `/v1/cards/:name/pay`, `/funding`, `/sign-request` | `payments:write` (agent tokens have it) |
+| `GET` | `/v1/approvals/:id` | `cards:read` |
+| `POST` / `GET` | `/v1/batches`, `/v1/batches/:id`, `/v1/batches/:id/start` | `batches:write` |
+
+Agent tokens (`x4c_…`) work on `/v1` too: their own card only, `cards:read` + `payments:write`. Errors are `{ "error": { "code", "message" } }` with 401 (no or bad token), 403 (scope or reach), 404, 409 (state) or 400. `/api/*` stays as the console's private API.
 
 ## Integrate: platforms (approvals and oversight)
 
@@ -860,21 +900,24 @@ src/
   oauth/                consent page (SIWE), what a wallet may grant
   ui/                   in-chat views (MCP Apps): card.ts, approval.ts, issue.ts
   service.ts            card operations behind the tools (Issuer interface)
+  v1.ts                 REST API /v1 (runs the MCP tools' code); openapi.ts = its spec
+  apikeys.ts            API keys (xk_…): made from a session, scoped, hashed in KV
   store.ts              KV layout
   ens/gateway.ts        CCIP-Read gateway + signing
-  policy/records.ts     ENS record schema + validation
   policy/engine.ts      records → controls, funding decisions, anomaly rules
   policy/approvals.ts   HMAC-bound approvals (funding, held payments, policy changes)
   policy/approver.ts    EIP-712 approvals signed by card.approver
-  policy/changes.ts     update_policy: what tightens, what loosens
   policy/payee.ts       payee gate: x402 payee-name check + card.payee decision
-  tap/sign.ts           Visa TAP signing (RFC 9421, Ed25519), keyid, key generation
-  tap/verify.ts         Visa TAP verification (the merchant side)
   airwallex/client.ts   auth, token cache, retries, request_id
   batch.ts              CSV batches: preview, confirm, resumable job
   airwallex/issuing.ts  cardholders, cards, transactions
   airwallex/simulator.ts  every sandbox simulation call behind one interface
 packages/core/          @xcard/core: code shared by the Worker and the SDK
+  records.ts            ENS record schema + validation
+  changes.ts            update_policy: what tightens, what loosens
+  approvals.ts          EIP-712 types the approver signs
+  tap/sign.ts           Visa TAP signing (RFC 9421, Ed25519), keyid, key generation
+  tap/verify.ts         Visa TAP verification (the merchant side)
 packages/sdk/           @xcard/sdk
 packages/cli/           @xcard/cli (the xcard command)
 .github/                CI (typecheck, tests, package builds, Worker bundle, secret scan) + Dependabot

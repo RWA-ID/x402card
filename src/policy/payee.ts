@@ -3,7 +3,7 @@
 // payee-name verifier (@x402identity/payee), then decided by card.payee.
 import { verifyPayee, toOrigin, type EnsReader } from "@x402identity/payee";
 import { zeroAddress } from "viem";
-import type { CardPolicy } from "./records.ts";
+import type { CardPolicy } from "@xcard/core";
 
 /**
  * verified   = the name is live and lists the merchant's origin in org.x402.origins.

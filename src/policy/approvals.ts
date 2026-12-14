@@ -3,7 +3,7 @@
 // different card, a bigger amount or another currency. A held payment also
 // binds its merchant, so approving it can't pay someone else. A policy change
 // binds every record it changes, from and to.
-import type { PolicyChange } from "./changes.ts";
+import type { PolicyChange } from "@xcard/core";
 
 export interface PendingApproval {
   id: string;

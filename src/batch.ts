@@ -4,8 +4,8 @@
 // has to fit in one Worker request. What gets issued is what was previewed:
 // the rows are stored, and starting takes only the batch's id.
 import { DEMO_CARDS, describeError, ServiceError, type CardService, normalizeLabel, fullName } from "./service.ts";
-import type { TextRecords } from "./policy/records.ts";
-import { isEmail } from "./policy/records.ts";
+import type { TextRecords } from "@xcard/core";
+import { isEmail } from "@xcard/core";
 import type { Batch, BatchRow, Org, Store } from "./store.ts";
 
 export const MAX_ROWS = 200;

@@ -10,9 +10,9 @@ import { DEFAULT_CONFIG, type EngineConfig, decideFunding, evaluateActivity, pre
 import { newPendingApproval, signApproval, verifyApproval, type HeldPayment, type PendingApproval } from "./policy/approvals.ts";
 import { approvalTypedData, isSignableApprover, type ApprovalTypedData, type ApproverAuth } from "./policy/approver.ts";
 import { decidePayee, toOrigin, type PayeeCheck, type PayeeChecker } from "./policy/payee.ts";
-import type { TapSigner, TapTag } from "./tap/sign.ts";
-import { type CardPolicy, PolicyError, type TextRecords, isEmail, maskEmail, parseRecords, toRecords } from "./policy/records.ts";
-import { describeChanges, planChanges, type PolicyChange, type PolicyInput } from "./policy/changes.ts";
+import type { TapSigner, TapTag } from "@xcard/core";
+import { type CardPolicy, PolicyError, type TextRecords, isEmail, maskEmail, parseRecords, toRecords } from "@xcard/core";
+import { describeChanges, planChanges, type PolicyChange, type PolicyInput } from "@xcard/core";
 import { sha256Hex } from "./mcp.ts";
 import type { Org, Store } from "./store.ts";
 

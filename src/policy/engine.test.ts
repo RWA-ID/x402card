@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRecords, toRecords, PolicyError } from "./records.ts";
+import { parseRecords, toRecords, PolicyError } from "@xcard/core";
 import { decideFunding, evaluateActivity, precheckPayment, toAuthorizationControls, DEFAULT_CONFIG } from "./engine.ts";
 import { newPendingApproval, signApproval, verifyApproval } from "./approvals.ts";
 import type { IssuingTransaction } from "../airwallex/issuing.ts";
