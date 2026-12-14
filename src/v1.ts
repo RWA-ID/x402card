@@ -9,6 +9,7 @@
 //   the admin token: everything (operator only)
 // Public, no token: GET /openapi.json (= /v1/openapi.json), GET /v1/policy/:name.
 import { Billing, BillingError, type Account } from "./billing.ts";
+import { getProfile } from "./profile.ts";
 import { parseRecords, publicRecords, type TapVerdict } from "@xcard/core";
 import { precheckPayment } from "./policy/engine.ts";
 import { PRICES, paid, requirements, type X402Config } from "./x402.ts";
@@ -239,7 +240,12 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
           const used = org ? (await d.store.orgIndex(org.slug)).length : await d.svc.accountIssuedCount(email);
           return json(await d.billing.view(account, used, org ? org.caps.cards : 0));
         }
-        if (path === "/v1/billing/checkout" && method === "POST") return json(await d.billing.checkout(account, ((await body(req)) as { plan?: unknown }).plan, email));
+        if (path === "/v1/billing/checkout" && method === "POST") {
+          const p = await getProfile(d.store, email);
+          // The Stripe customer's name: the company, else the person's own name or company.
+          const customerName = org ? org.name : p?.company || p?.name;
+          return json(await d.billing.checkout(account, ((await body(req)) as { plan?: unknown }).plan, email, customerName));
+        }
         if (path === "/v1/billing/portal" && method === "POST") return json(await d.billing.portal(account));
       } catch (e) {
         if (e instanceof BillingError) return fail(e.code, e.message);

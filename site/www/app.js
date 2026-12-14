@@ -513,21 +513,51 @@
     void dotAnim;
   }
 
-  // ---------- Demo account ----------
-  // Signed in already: the buttons go straight to the console.
+  // ---------- Accounts and plans ----------
+  // "Create account" goes to the pricing cards; a card's button creates the account
+  // (name, company, email code) and opens the console, which takes a paid plan on
+  // to Stripe Checkout. Signed in already: straight to the console.
   function initSignup() {
     const Auth = window.XCardAuth;
+    const Plans = window.XCardPlans;
     const signedIn = () => !!Auth?.session();
-    const label = () => $$("[data-signup]").forEach((b) => {
-      b.textContent = signedIn() ? (b.classList.contains("btn-nav") ? "Open console" : "Open your console") : (b.classList.contains("btn-nav") ? "Create account" : "Create an account");
-    });
+    // Keeps ?api=… (a local Worker) across pages.
+    const consoleUrl = (plan) => {
+      const q = new URLSearchParams(location.search);
+      if (plan) q.set("plan", plan);
+      const s = q.toString();
+      return "console.html" + (s ? "?" + s : "");
+    };
+    const label = () => {
+      $$("[data-signup]").forEach((b) => {
+        b.textContent = signedIn() ? (b.classList.contains("btn-nav") ? "Open console" : "Open your console") : (b.classList.contains("btn-nav") ? "Create account" : "Create an account");
+      });
+      $$("[data-login]").forEach((b) => (b.hidden = signedIn()));
+    };
     label();
-    $$("[data-signup]").forEach((b) => b.addEventListener("click", async () => {
-      if (signedIn()) { location.href = "console.html" + location.search; return; }
-      const s = await Auth.open({});
-      if (s) location.href = "console.html" + location.search;
+    $$("[data-signup]").forEach((b) => b.addEventListener("click", () => {
+      if (signedIn()) { location.href = consoleUrl(); return; }
+      $("#pricing")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
+    $$("[data-login]").forEach((b) => b.addEventListener("click", async () => {
+      const s = await Auth.open({ mode: "login" });
+      if (s) location.href = consoleUrl();
     }));
     window.addEventListener("storage", label);
+
+    const box = $("[data-pricing]");
+    if (!box || !Plans) return;
+    const choose = async (p) => {
+      const paid = p.id === "team" || p.id === "business";
+      if (signedIn()) { location.href = consoleUrl(paid ? p.id : null); return; }
+      const s = await Auth.open({ mode: "signup", plan: `${p.name} plan` });
+      if (s) location.href = consoleUrl(paid ? p.id : null);
+    };
+    Plans.render(box, {
+      action: (p) => p.id === "enterprise"
+        ? Object.assign(document.createElement("a"), { className: "btn-ghost pc-btn", href: "#companies", textContent: "Talk to us" })
+        : Object.assign(document.createElement("button"), { className: (p.popular ? "btn-primary" : "btn-ghost") + " pc-btn", type: "button", textContent: p.id === "free" ? "Start free" : `Start ${p.name}`, onclick: () => choose(p) }),
+    });
   }
 
   // ---------- Manage by name: the iPad simulation ----------

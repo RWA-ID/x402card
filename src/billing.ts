@@ -165,6 +165,8 @@ export class Billing {
       cancel_at_period_end: Boolean(r.cancelAtPeriodEnd),
       period_end: r.periodEnd ? new Date(r.periodEnd).toISOString() : null,
       cards: { used, limit: Math.max(PLAN_CARDS[plan], floor) },
+      /** "company": a limit X Card set for this company (an Enterprise contract, or 50 for a company that joined before plans) is above the plan's. */
+      limit_source: floor > PLAN_CARDS[plan] ? "company" : "plan",
       can_manage: Boolean(r.customer),
       plans: [
         { id: "free", usd_month: 0, cards: PLAN_CARDS.free },
@@ -181,13 +183,13 @@ export class Billing {
   }
 
   /** The account's Stripe customer, created once (idempotently) and stored before anything else uses it. */
-  private async customer(a: Account, email: string): Promise<string> {
+  private async customer(a: Account, email: string, displayName?: string): Promise<string> {
     const r = await this.record(a);
     if (r.customer) return r.customer;
     const id = accountId(a);
     const c = await this.need()("POST", "/v1/customers", {
       email,
-      name: a.kind === "org" ? a.name ?? a.slug : undefined,
+      name: a.kind === "org" ? a.name ?? a.slug : displayName || undefined,
       metadata: { xcard_account: id },
     }, `xcard-customer-${id}`);
     await this.d.store.kvPut(`billing:${id}`, { ...r, customer: c.id, email, updatedAt: this.now() } satisfies BillingRecord);
@@ -196,14 +198,14 @@ export class Billing {
   }
 
   /** A Stripe Checkout URL to start a Team or Business subscription. */
-  async checkout(a: Account, plan: unknown, email: string): Promise<{ url: string }> {
+  async checkout(a: Account, plan: unknown, email: string, displayName?: string): Promise<{ url: string }> {
     if (plan !== "team" && plan !== "business") throw new BillingError("bad_input", "plan is team or business; for more than 750 cards write to hello@x-card.dev");
     const stripe = this.need();
     const r = await this.record(a);
     if (r.plan !== "free" && r.status && PAID.has(r.status)) {
       throw new BillingError("already_subscribed", `this account is already on ${r.plan}: change plans in Manage billing`);
     }
-    const customer = await this.customer(a, email);
+    const customer = await this.customer(a, email, displayName);
     const id = accountId(a);
     const s = await stripe("POST", "/v1/checkout/sessions", {
       mode: "subscription",

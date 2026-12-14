@@ -42,26 +42,55 @@
   /**
    * Opens the sign-in modal. Resolves with {token, email} once signed in, or
    * null if the person closes it.
-   * o.title, o.sub: the copy; o.hint: shown under the email field.
+   * o.mode: "login" (email only) or "signup" (also name and company); the person can switch.
+   * o.plan: shown on sign-up ("Team plan"), when they came from a pricing card.
+   * o.title, o.sub: the copy, replacing the mode's; o.hint: shown under the email field.
    */
   function open(o = {}) {
     if (openDialog) openDialog.close();
     return new Promise((resolve) => {
       let email = "", done = false, timer;
+      // Fixed copy (an approval page's) has no login/sign-up switch.
+      const switchable = !o.title;
+      let mode = o.mode === "signup" ? "signup" : o.mode === "login" ? "login" : "signup";
+      const copy = () => o.title
+        ? { title: o.title, sub: o.sub || "Enter your email. We'll send a 6-digit code: no password, no wallet." }
+        : mode === "signup"
+          ? { title: o.plan ? `Create your account · ${o.plan}` : "Create your account", sub: o.plan ? "Tell us who you are. We'll email a 6-digit code, then take you to checkout." : "Tell us who you are. We'll email a 6-digit code: no password, no wallet." }
+          : { title: "Log in", sub: "Enter your email. We'll send a 6-digit code: no password, no wallet." };
       const dlg = el("dialog", { class: "auth", "aria-labelledby": "auth-title" });
       const close = (v) => { if (done) return; done = true; clearInterval(timer); dlg.close(); dlg.remove(); openDialog = null; resolve(v); };
 
-      const title = el("h2", { id: "auth-title", text: o.title || "Create an account" });
-      const sub = el("p", { class: "auth-sub", text: o.sub || "Enter your email. We'll send a 6-digit code: no password, no wallet." });
+      const title = el("h2", { id: "auth-title" });
+      const sub = el("p", { class: "auth-sub" });
       const err = el("div", { class: "err", role: "alert" });
 
       // Step 1: email.
       const emailIn = el("input", { type: "email", autocomplete: "email", inputmode: "email", spellcheck: "false", autocapitalize: "off", placeholder: "you@company.com", "aria-label": "Email", required: "" });
       const sendBtn = el("button", { class: "btn-primary auth-go", type: "submit", text: "Email me a code" });
+      const nameIn = el("input", { type: "text", autocomplete: "name", maxlength: "80", placeholder: "Maria Lopez", "aria-label": "Your name" });
+      const companyIn = el("input", { type: "text", autocomplete: "organization", maxlength: "120", placeholder: "Acme Inc", "aria-label": "Company" });
+      const nameField = el("label", { class: "auth-field" }, el("span", { text: "Your name" }), nameIn);
+      const companyField = el("label", { class: "auth-field" }, el("span", {}, "Company ", el("em", { class: "auth-opt", text: "optional" })), companyIn);
+      const toggle = el("button", { class: "auth-link", type: "button" });
+      const toggleRow = el("p", { class: "auth-toggle" });
       const step1 = el("form", { class: "auth-step", novalidate: "" },
+        nameField, companyField,
         el("label", { class: "auth-field" }, el("span", { text: "Email" }), emailIn),
         o.hint ? el("p", { class: "auth-hint", text: o.hint }) : null,
-        sendBtn);
+        sendBtn,
+        switchable ? toggleRow : null);
+      const render = () => {
+        const c = copy();
+        title.textContent = c.title; sub.textContent = c.sub;
+        nameField.hidden = companyField.hidden = mode !== "signup";
+        emailIn.placeholder = mode === "signup" ? "you@company.com" : "you@company.com";
+        toggleRow.textContent = "";
+        toggle.textContent = mode === "signup" ? "Log in" : "Create an account";
+        toggleRow.append(mode === "signup" ? "Already have an account? " : "New to X Card? ", toggle);
+      };
+      toggle.addEventListener("click", () => { mode = mode === "signup" ? "login" : "signup"; err.textContent = ""; render(); (mode === "signup" ? nameIn : emailIn).focus(); });
+      render();
 
       // Step 2: the code.
       const codeIn = el("input", { class: "auth-code", autocomplete: "one-time-code", inputmode: "numeric", pattern: "[0-9]*", maxlength: "7", placeholder: "000000", "aria-label": "6-digit code" });
@@ -85,7 +114,7 @@
       document.body.append(dlg);
       dlg.showModal();
       openDialog = { close: () => close(null) };
-      emailIn.focus();
+      (mode === "signup" ? nameIn : emailIn).focus();
 
       const countdown = () => {
         let left = RESEND_S;
@@ -108,6 +137,7 @@
       step1.addEventListener("submit", async (e) => {
         e.preventDefault();
         email = emailIn.value.trim().toLowerCase();
+        if (mode === "signup" && !nameIn.value.trim()) { err.textContent = "Enter your name."; nameIn.focus(); return; }
         if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) { err.textContent = "Enter a valid email address."; emailIn.focus(); return; }
         sendBtn.disabled = true; sendBtn.textContent = "Sending…";
         try {
@@ -126,7 +156,7 @@
         if (code.length !== 6) { err.textContent = "The code is 6 digits."; return; }
         verifyBtn.disabled = true; verifyBtn.textContent = "Checking…"; err.textContent = "";
         try {
-          const s = await post("/auth/email/verify", { email, code });
+          const s = await post("/auth/email/verify", { email, code, ...(mode === "signup" ? { name: nameIn.value.trim(), company: companyIn.value.trim() } : {}) });
           write({ token: s.token, email: s.email });
           verifyBtn.textContent = "Signed in ✓";
           setTimeout(() => close({ token: s.token, email: s.email }), 350);
@@ -145,7 +175,7 @@
       resend.addEventListener("click", async () => { try { await send(); } catch (ex) { err.textContent = ex.message; } });
       change.addEventListener("click", () => {
         clearInterval(timer); step2.hidden = true; step1.hidden = false; codeIn.value = ""; err.textContent = "";
-        title.textContent = o.title || "Create an account"; sub.textContent = o.sub || "Enter your email. We'll send a 6-digit code: no password, no wallet.";
+        render();
         emailIn.focus();
       });
     });
