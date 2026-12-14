@@ -1,17 +1,45 @@
 {
   "name": "@xcard/sdk",
-  "version": "0.0.0",
-  "description": "X Card SDK: issue and manage named cards, pay as an agent, verify agents as a merchant.",
+  "version": "0.1.0",
+  "description": "X Card SDK: cards, approvals, merchants and card programs over the X Card API, x402 paid checks on Base, webhook verification.",
   "license": "MIT",
   "type": "module",
-  "repository": { "type": "git", "url": "git+https://github.com/RWA-ID/x402card.git", "directory": "packages/sdk" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RWA-ID/x402card.git",
+    "directory": "packages/sdk"
+  },
   "homepage": "https://x-card.dev",
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "files": ["dist"],
-  "engines": { "node": ">=22" },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "tsc -p .",
     "test": "node --test 'src/**/*.test.ts'"
   },
-  "dependencies": { "@xcard/core": "0.0.0" }
+  "dependencies": {
+    "@xcard/core": "0.1.0"
+  },
+  "keywords": [
+    "x402",
+    "ens",
+    "agent payments",
+    "cards",
+    "usdc",
+    "base",
+    "visa tap"
+  ],
+  "devDependencies": {
+    "viem": "^2.58.13"
+  }
 }

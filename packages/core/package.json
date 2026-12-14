@@ -1,14 +1,27 @@
 {
   "name": "@xcard/core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "X Card shared types: card policy records, approval signatures, TAP. Used by the Worker and the SDK.",
   "license": "MIT",
   "type": "module",
-  "repository": { "type": "git", "url": "git+https://github.com/RWA-ID/x402card.git", "directory": "packages/core" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RWA-ID/x402card.git",
+    "directory": "packages/core"
+  },
   "homepage": "https://x-card.dev",
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "files": ["dist"],
-  "engines": { "node": ">=22" },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "tsc -p .",
     "test": "node --test 'src/**/*.test.ts'"
