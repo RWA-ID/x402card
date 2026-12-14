@@ -1,0 +1,42 @@
+{
+  "id": "payments.xcard-card-programs",
+  "kind": "x402-endpoint",
+  "name": "X Card card programs: ENS names and spend policy for issued cards",
+  "provider": {
+    "name": "X Card",
+    "url": "https://x-card.dev"
+  },
+  "origin": "https://api.x-card.dev",
+  "capabilities": [
+    "blockchain-data",
+    "domain-purchase"
+  ],
+  "description": "For card issuers and agent-card platforms: give each card you issue an ENS name (<card>.<program>.xcard.eth) whose text records publish its spending policy, with human approvals over the limits and a kill switch, paying per card term with x402 USDC on Base: 1 USDC for 3 months, 1.75 for 6, 3 for 12. Renew any card for another term from its current end. The program (your domain) is registered free first; only its registered wallets can pay.",
+  "usage": "Prerequisite (free, once, not x402): register the program at https://x-card.dev/console or POST /v1/programs/claims {domain} -> publish the DNS TXT or /.well-known/xcard.json proof -> POST /v1/programs/claims/{id}/verify -> add the paying wallet: sign GET /v1/programs/{slug}/wallet-message?address=0x\u2026 and POST /v1/programs/{slug}/wallets {address, signature}.\nPOST /v1/x402/cards {name: '<card>.<slug>.xcard.eth', term: 3|6|12, policy: {limit_tx, limit_monthly, approver, currencies?, mcc_allow?, limit_daily?}, issuer_ref?} -> 201 {card, term_months, term_ends_at, agent_token}. Request-priced by term: 1 / 1.75 / 3 USDC.\nPOST /v1/x402/cards/{name}/renew {term: 3|6|12} -> {name, term_ends_at}. Same prices; adds to the current end.\nThe payer must be one of the program's registered wallets: any other payer is refused after verify and before settlement, so nothing is charged. Setup settles before the card is made.",
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/x402/cards",
+      "summary": "Set up an ENS name and public policy for an issued card, 3/6/12 months (request-priced)"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/x402/cards/{name}/renew",
+      "summary": "Renew a program card from its current end (request-priced)"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/programs/{slug}",
+      "summary": "A program's namespace, paying wallets and term prices (free)"
+    }
+  ],
+  "pricing": {
+    "chainId": 8453,
+    "token": "USDC",
+    "typicalMax": "3000000",
+    "payTo": [
+      "0x5A578eDdD28Bac066464BB2462ff052a65103602"
+    ]
+  },
+  "docsUrl": "https://github.com/RWA-ID/x402card#card-programs-x-card-names-for-an-issuers-cards-paid-per-term"
+}

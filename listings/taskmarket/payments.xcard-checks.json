@@ -1,0 +1,46 @@
+{
+  "id": "payments.xcard-checks",
+  "kind": "x402-endpoint",
+  "name": "X Card payment checks: payee name, card policy, Visa TAP",
+  "provider": {
+    "name": "X Card",
+    "url": "https://x-card.dev"
+  },
+  "origin": "https://api.x-card.dev",
+  "capabilities": [
+    "blockchain-data"
+  ],
+  "description": "Before an agent pays a merchant, check the merchant is who it claims: confirm a checkout origin and payout address belong to the merchant's ENS name (x402 payee-name), so a lookalike site or swapped payout address is caught before money moves. Also check whether a payment would pass an X Card agent card's public spending policy (per-payment and monthly limits, currencies, merchant categories), and verify a Visa Trusted Agent Protocol (TAP) signature on an agent's HTTP request with replay protection. Pay per check with x402 USDC on Base; no account or API key.",
+  "usage": "All three are POST with a JSON body; a request without payment gets 402 with the x402 v2 terms (USDC on Base). Bad input is refused with 400 before any payment.\nPOST /v1/x402/payee-check {name: ENS name, origin: 'https://\u2026', network?: 'eip155:<id>', pay_to?: '0x\u2026'} (network and pay_to together or neither) -> {verdict: true|false|'inconclusive', reason, origin_verified, detail?}. 0.01 USDC.\nPOST /v1/x402/policy-check {name: card ENS name e.g. researcher.xcard.eth, amount: number, currency: 'USD', mcc: '5734'} -> {ok, code?, reason?}. 0.005 USDC.\nPOST /v1/x402/tap-verify {url, method?, headers: {signature-input, signature, \u2026}} -> {ok, tag?, keyid?, code?, reason?}. 0.005 USDC.\nOnly verdict true means the payee is bound to the name; treat false and inconclusive as do-not-pay. Full spec: https://api.x-card.dev/openapi.json",
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/x402/payee-check",
+      "summary": "Does this checkout origin and payout address belong to the merchant's ENS name? 0.01 USDC"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/x402/policy-check",
+      "summary": "Would this payment pass an X Card card's public policy? 0.005 USDC"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/x402/tap-verify",
+      "summary": "Verify a Visa TAP signature on an agent request, with replay protection. 0.005 USDC"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/x402",
+      "summary": "Prices and payment terms of every paid endpoint (free)"
+    }
+  ],
+  "pricing": {
+    "chainId": 8453,
+    "token": "USDC",
+    "typicalMax": "10000",
+    "payTo": [
+      "0x5A578eDdD28Bac066464BB2462ff052a65103602"
+    ]
+  },
+  "docsUrl": "https://github.com/RWA-ID/x402card#paid-checks-over-x402-usdc-on-base"
+}
