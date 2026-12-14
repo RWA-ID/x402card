@@ -28,9 +28,22 @@
 //   batchlock:<id>           the batch's one runner (a minute at most)
 //   req:<id>                 a company's or merchant's access request from the site
 //   hold:<slug>              <slug>.xcard.eth is spoken for: a request under review (30 days) or a merchant's name
+//   apikey:<sha256>          an API key (xk_…) -> ApiKey { id, email, name, scopes, … } (see apikeys.ts)
+//   apikeys:<email>          that email's keys: [{ id, hash }]
 import type { TextRecords } from "@xcard/core";
 import type { PendingApproval } from "./policy/approvals.ts";
 import type { RecordSource } from "./ens/gateway.ts";
+
+export interface ApiKey {
+  /** Public handle, shown in lists and used to revoke: the key's first 8 characters after xk_. */
+  id: string;
+  /** The signed-in person who made it; the key acts with their access, never more. */
+  email: string;
+  name: string;
+  scopes: string[];
+  createdAt: number;
+  lastUsedAt?: number;
+}
 
 export interface CardRef {
   cardholderId: string;
@@ -227,6 +240,14 @@ export class Store implements RecordSource {
     await this.kv.put(key, String(n), { expirationTtl: 3600 });
     return n;
   }
+
+  getApiKey(hash: string) { return this.kv.get<ApiKey>(`apikey:${hash}`, "json"); }
+  putApiKey(hash: string, k: ApiKey) { return this.kv.put(`apikey:${hash}`, JSON.stringify(k)); }
+  async apiKeyIndex(email: string): Promise<{ id: string; hash: string }[]> {
+    return (await this.kv.get<{ id: string; hash: string }[]>(`apikeys:${email}`, "json")) ?? [];
+  }
+  putApiKeyIndex(email: string, keys: { id: string; hash: string }[]) { return this.kv.put(`apikeys:${email}`, JSON.stringify(keys)); }
+  deleteApiKey(hash: string) { return this.kv.delete(`apikey:${hash}`); }
 
   getSession(hash: string) { return this.kv.get<{ email: string; createdAt: number }>(`sess:${hash}`, "json"); }
   putSession(hash: string, email: string) {

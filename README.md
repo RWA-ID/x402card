@@ -50,6 +50,7 @@ The policy is enforced twice: by X Card before anything is sent, and by the card
 - [Integrate: agents (MCP)](#integrate-agents-over-mcp)
 - [Integrate: read policy from any ENS client](#integrate-read-a-cards-policy-from-any-ens-client)
 - [Demo accounts and email approvals](#demo-accounts-and-email-approvals)
+- [Integrate: REST API v1 and API keys](#integrate-rest-api-v1-and-api-keys)
 - [Integrate: platforms (approvals API)](#integrate-platforms-approvals-and-oversight)
 - [Integrate: bring your own card issuer](#integrate-bring-your-own-card-issuer)
 - [Compatibility](#compatibility)
@@ -622,6 +623,45 @@ Endpoints (no token for the first two; `Authorization: Bearer xs_…` for the re
 | `POST` | `/api/approvals/:id` | `{ "approve": true \| false }` | Decide, as the email approver |
 | `POST` | `/api/cards/:name/unfreeze` | | Unfreeze one of the account's cards |
 
+## Integrate: REST API v1 and API keys
+
+`https://api.x-card.dev/v1` is the stable API for your backend, the SDK and the CLI. The full spec is at [`/v1/openapi.json`](https://api.x-card.dev/v1/openapi.json). Every card call runs through the same code as the MCP tools, so REST and MCP grant exactly the same things.
+
+**Keys.** Sign in (console or `xcard login`), then make a key from that session. A key can't make or revoke keys.
+
+```sh
+curl -X POST https://api.x-card.dev/v1/keys -H "Authorization: Bearer $XCARD_SESSION" \
+  -H "Content-Type: application/json" -d '{"name":"billing-backend","scopes":["cards:read","cards:write"]}'
+# → { "key": "xk_…", "id": "…", "scopes": [...] }   the key is shown once
+```
+
+A key acts as the person who made it, worked out live: it reaches the cards that person's email reaches now. Scopes narrow it:
+
+| Scope | Allows |
+|---|---|
+| `cards:read` | list cards, read a card, its transactions and approvals |
+| `cards:write` | issue, freeze, change policy (loosening still waits for the approver) |
+| `batches:write` | CSV batches (company operators only) |
+| `payments:write` | pay, request funding, TAP signatures for the key's cards, like an agent token |
+
+Default: `cards:read` + `cards:write`. At most 10 keys per account; `DELETE /v1/keys/:id` revokes one at once. Only a SHA-256 of each key is stored.
+
+**Keys tighten; humans loosen.** No token, whatever its scopes, decides an approval, unfreezes a card or loosens a policy without the approver.
+
+| Method | Path | Scope |
+|---|---|---|
+| `GET` | `/v1/policy/:name` | public |
+| `GET` | `/v1/me` | any token |
+| `GET` / `POST` | `/v1/cards` | `cards:read` / `cards:write` |
+| `GET` | `/v1/cards/:name`, `/v1/cards/:name/transactions` | `cards:read` |
+| `PATCH` | `/v1/cards/:name/policy` | `cards:write` |
+| `POST` | `/v1/cards/:name/freeze` | `cards:write` |
+| `POST` | `/v1/cards/:name/pay`, `/funding`, `/sign-request` | `payments:write` (agent tokens have it) |
+| `GET` | `/v1/approvals/:id` | `cards:read` |
+| `POST` / `GET` | `/v1/batches`, `/v1/batches/:id`, `/v1/batches/:id/start` | `batches:write` |
+
+Agent tokens (`x4c_…`) work on `/v1` too: their own card only, `cards:read` + `payments:write`. Errors are `{ "error": { "code", "message" } }` with 401 (no or bad token), 403 (scope or reach), 404, 409 (state) or 400. `/api/*` stays as the console's private API.
+
 ## Integrate: platforms (approvals and oversight)
 
 A company's operators also have:
@@ -860,6 +900,8 @@ src/
   oauth/                consent page (SIWE), what a wallet may grant
   ui/                   in-chat views (MCP Apps): card.ts, approval.ts, issue.ts
   service.ts            card operations behind the tools (Issuer interface)
+  v1.ts                 REST API /v1 (runs the MCP tools' code); openapi.ts = its spec
+  apikeys.ts            API keys (xk_…): made from a session, scoped, hashed in KV
   store.ts              KV layout
   ens/gateway.ts        CCIP-Read gateway + signing
   policy/engine.ts      records → controls, funding decisions, anomaly rules

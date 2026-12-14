@@ -1,6 +1,7 @@
 // The app: every route except OAuth (worker.ts wraps it and owns /mcp in production).
 //   /gateway/...           CCIP-Read gateway for *.x402card.eth and *.xcard.eth (public)
 //   /mcp                   MCP server for agents (bearer token)
+//   /v1/*                  versioned REST API for the SDK and CLI (v1.ts; spec at /v1/openapi.json)
 //   /auth/email/start      POST {email}: mail a 6-digit sign-in code (demo accounts, email approvers)
 //   /auth/email/verify     POST {email, code}: a session token (xs_…) for the console
 //   /auth/signout          POST: end the session in the Bearer header
@@ -37,6 +38,7 @@ import { isEmail, maskEmail, publicRecords, type TextRecords } from "@xcard/core
 import { ensPayeeChecker } from "./policy/payee.ts";
 import { b64, fromB64, tapSigner, type TapSigner } from "@xcard/core";
 import { verifyTap } from "@xcard/core";
+import { handleV1 } from "./v1.ts";
 import { AirwallexIssuer, CardService, DEMO_CARDS, DEMO_NAMESPACE, ORG_DEFAULT_CAPS, cardWord, describeError, fullName, labelOfKey, normalizeLabel } from "./service.ts";
 import { Store } from "./store.ts";
 import { advanceBatch, advanceRunning, batchFor, batchView, previewBatch, startBatch } from "./batch.ts";
@@ -97,7 +99,7 @@ function tap(env: Env): (() => Promise<TapSigner>) | undefined {
 
 export const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Protocol-Version, Signature-Input, Signature",
 };
 
@@ -252,6 +254,17 @@ export default {
         const err = describeError(e);
         return json({ error: err }, err.code === "not_found" ? 404 : err.code === "bad_signature" ? 403 : 400);
       }
+    }
+
+    if (path === "/v1" || path.startsWith("/v1/")) {
+      return handleV1(req, path, {
+        store,
+        svc: service(env, store, url.origin),
+        adminToken: env.MCP_ADMIN_TOKEN,
+        sessionEmail: (t) => new EmailAuth({ store, secret: env.APPROVAL_SECRET }).session(t),
+        origin: url.origin,
+        cors: CORS,
+      });
     }
 
     if (path === "/mcp") {

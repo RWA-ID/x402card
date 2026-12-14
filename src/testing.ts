@@ -16,6 +16,8 @@ export class MemoryKV {
     return { keys: [...this.m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
   }
   asKV() { return this as unknown as KVNamespace; }
+  /** Every stored key and value, for tests that check what was (or wasn't) written. */
+  dump() { return this.m.entries(); }
 }
 
 interface FakeCard {
