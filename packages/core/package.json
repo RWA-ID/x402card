@@ -17,7 +17,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "engines": {
     "node": ">=22"
@@ -25,5 +26,11 @@
   "scripts": {
     "build": "tsc -p .",
     "test": "node --test 'src/**/*.test.ts'"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bugs": {
+    "url": "https://github.com/RWA-ID/x402card/issues"
   }
 }
