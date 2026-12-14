@@ -7,7 +7,7 @@
 //   x4c_… an agent token: one card, as its agent (payments)
 //   xs_…  an email session (the console, `xcard login`): the person, all scopes
 //   the admin token: everything (operator only)
-// Public, no token: GET /v1/openapi.json, GET /v1/policy/:name.
+// Public, no token: GET /openapi.json (= /v1/openapi.json), GET /v1/policy/:name.
 import { parseRecords, publicRecords, type TapVerdict } from "@xcard/core";
 import { precheckPayment } from "./policy/engine.ts";
 import { PRICES, paid, requirements, type X402Config } from "./x402.ts";
@@ -73,7 +73,7 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
 
   async function route(): Promise<Response> {
     // Public.
-    if (path === "/v1/openapi.json" && method === "GET") return json(openapi(d.origin));
+    if ((path === "/v1/openapi.json" || path === "/openapi.json") && method === "GET") return json(openapi(d.origin));
     const pol = path.match(/^\/v1\/policy\/([a-z0-9.-]+)$/);
     if (pol && method === "GET") {
       const label = normalizeLabel(pol[1]);
@@ -81,7 +81,9 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
       return records ? json({ name: fullName(label), records }) : fail("not_found", `${fullName(label)} has no card`);
     }
 
-    // Paid over x402 (USDC on Base). Input is checked first: nobody pays for a bad request.
+    // Paid over x402 (USDC on Base). A request without payment gets the 402 at once, so
+    // catalogs can probe with no body; one with payment has its input checked before
+    // verify and settle, so nobody pays for a bad request.
     if (path === "/v1/x402" && method === "GET") {
       return json(d.x402
         ? { enabled: true, endpoints: Object.fromEntries(Object.entries(PRICES).map(([k, p]) => [`POST /v1/x402/${k}`, { usdc: Number(p.amount) / 1e6, description: p.description, accepts: [requirements(d.x402!, p)] }])) }
@@ -90,6 +92,9 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
     const x = path.match(/^\/v1\/x402\/(payee-check|tap-verify|policy-check)$/);
     if (x && method === "POST") {
       if (!d.x402) return fail("not_configured", "paid endpoints aren't enabled on this deployment");
+      if (!req.headers.get("PAYMENT-SIGNATURE") && !req.headers.get("X-PAYMENT")) {
+        return paid(req, d.x402, PRICES[x[1]], d.cors, async () => { throw new Error("unreachable: no payment"); });
+      }
       const b = await body(req);
       const str = (k: string) => (typeof b[k] === "string" ? (b[k] as string).trim() : "");
       let work: () => Promise<Response>;

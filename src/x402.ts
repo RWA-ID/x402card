@@ -26,15 +26,120 @@ export interface X402Config {
 export interface Priced {
   /** USDC, 6 decimals: "1000" = $0.001. */
   amount: string;
+  /** One line, for catalogs and the 402. */
   description: string;
+  /** JSON Schema of the request body. */
+  input: Record<string, unknown>;
+  /** A request body that works, for catalogs and probes. */
+  example: Record<string, unknown>;
+  /** JSON Schema of the 200 body. */
+  output: Record<string, unknown>;
+  outputExample: Record<string, unknown>;
 }
 
-/** What each paid endpoint costs. Small on purpose: these are per-check fees. */
+const verdict = (extra: Record<string, unknown> = {}) => ({
+  type: "object",
+  properties: { ok: { type: "boolean" }, code: { type: "string", description: "Why not, when ok is false" }, reason: { type: "string" }, ...extra },
+  required: ["ok"],
+});
+
+/** What each paid endpoint costs and takes. Per-check fees, above the facilitator's $0.001 settlement fee. */
 export const PRICES: Record<string, Priced> = {
-  "payee-check": { amount: "10000", description: "Check that a checkout origin and payout address belong to an ENS-named merchant (x402 payee-name)" },
-  "tap-verify": { amount: "5000", description: "Verify a Visa Trusted Agent Protocol signature on an agent's request, with replay protection" },
-  "policy-check": { amount: "5000", description: "Would this payment pass an X Card card's public policy?" },
+  "payee-check": {
+    amount: "10000",
+    description: "Check that a checkout origin and payout address belong to an ENS-named merchant (x402 payee-name)",
+    input: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The merchant's ENS name", minLength: 3 },
+        origin: { type: "string", description: "The checkout origin the agent is on, https://…" },
+        network: { type: "string", description: "CAIP-2 network of pay_to, e.g. eip155:8453; with pay_to" },
+        pay_to: { type: "string", description: "The address the checkout asks to be paid; with network" },
+      },
+      required: ["name", "origin"],
+    },
+    example: { name: "shop.xcard.eth", origin: "https://api.x-card.dev" },
+    output: {
+      type: "object",
+      properties: {
+        verdict: { description: "true, false or \"inconclusive\"", oneOf: [{ type: "boolean" }, { type: "string", const: "inconclusive" }] },
+        reason: { type: "string", description: "payee-bound, origin-not-listed, payto-not-listed, name-expired, no-records, …" },
+        origin_verified: { type: "boolean", description: "The origin is listed by the name (also true when only the origin was asked and it passed)" },
+        name: { type: "string" },
+        origin: { type: "string" },
+        detail: { type: "object", properties: { field: { type: "string" }, expected: { type: "string" }, got: { type: "string" } } },
+        checked_at: { type: "string" },
+      },
+      required: ["verdict", "reason", "origin_verified"],
+    },
+    outputExample: { verdict: false, reason: "payto-not-listed", origin_verified: true, name: "shop.xcard.eth", origin: "https://api.x-card.dev", accepts_index: 0, checked_at: "2026-12-14T18:00:00.000Z" },
+  },
+  "tap-verify": {
+    amount: "5000",
+    description: "Verify a Visa Trusted Agent Protocol signature on an agent's request, with replay protection",
+    input: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "The URL the agent requested, https://…" },
+        method: { type: "string", description: "Its HTTP method; GET if left out" },
+        headers: { type: "object", additionalProperties: { type: "string" }, description: "Its headers, including signature-input and signature" },
+      },
+      required: ["url", "headers"],
+    },
+    example: { url: "https://shop.example/product/1", method: "GET", headers: { "signature-input": "sig2=(\"@authority\" \"@path\");created=1765700000;expires=1765700480;keyid=\"key-1\";alg=\"ed25519\";nonce=\"n1\";tag=\"agent-browser-auth\"", signature: "sig2=:AAAA:" } },
+    output: verdict({ tag: { type: "string" }, keyid: { type: "string" }, nonce: { type: "string" }, created: { type: "number" }, expires: { type: "number" } }),
+    outputExample: { ok: true, tag: "agent-browser-auth", keyid: "key-1", nonce: "n1", created: 1765700000, expires: 1765700480 },
+  },
+  "policy-check": {
+    amount: "5000",
+    description: "Would this payment pass an X Card card's public policy?",
+    input: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The card's ENS name, e.g. researcher.xcard.eth" },
+        amount: { type: "number", exclusiveMinimum: 0 },
+        currency: { type: "string", description: "ISO 4217, e.g. USD" },
+        mcc: { type: "string", description: "4-digit merchant category code" },
+      },
+      required: ["name", "amount", "currency", "mcc"],
+    },
+    example: { name: "researcher.xcard.eth", amount: 12.5, currency: "USD", mcc: "5734" },
+    output: verdict({ name: { type: "string" } }),
+    outputExample: { name: "researcher.xcard.eth", ok: true },
+  },
 };
+
+/** The Bazaar extension (x402 extensions/bazaar.md) for a POST endpoint. */
+export function bazaar(price: Priced) {
+  return {
+    info: {
+      input: { type: "http", method: "POST", bodyType: "json", body: price.example },
+      output: { type: "json", example: price.outputExample },
+    },
+    schema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        input: {
+          type: "object",
+          properties: {
+            type: { type: "string", const: "http" },
+            method: { type: "string", enum: ["POST"] },
+            bodyType: { type: "string", enum: ["json"] },
+            body: price.input,
+          },
+          required: ["type", "method", "bodyType", "body"],
+          additionalProperties: false,
+        },
+        output: { type: "object", properties: { type: { type: "string" }, example: price.output }, required: ["type"] },
+      },
+      required: ["input"],
+    },
+  };
+}
+
+/** Service metadata on the 402's resource (bazaar.md, "Service Metadata"). */
+export const SERVICE = { serviceName: "X Card", tags: ["payments", "ens", "agents", "cards", "verification"], iconUrl: "https://x-card.dev/brand/app-icon-180.png" };
 
 export function x402Config(env: { X402_PAY_TO?: string; X402_FACILITATOR_URL?: string; X402_FACILITATOR_AUTH?: string; X402_CDP_KEY_ID?: string; CDP_API_KEY_SECRET?: string }): X402Config | null {
   if (!env.X402_PAY_TO || !isAddress(env.X402_PAY_TO)) return null;
@@ -59,7 +164,13 @@ export function requirements(cfg: X402Config, price: Priced) {
   };
 }
 
-const enc = (v: unknown) => btoa(JSON.stringify(v));
+/** Base64 of the UTF-8 JSON (btoa alone throws on anything past Latin-1). */
+const enc = (v: unknown) => {
+  const bytes = new TextEncoder().encode(JSON.stringify(v));
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+};
 
 /**
  * Runs work() only for a request that paid. work's Response is returned with
@@ -69,7 +180,13 @@ const enc = (v: unknown) => btoa(JSON.stringify(v));
 export async function paid(req: Request, cfg: X402Config, price: Priced, cors: Record<string, string>, work: () => Promise<Response>): Promise<Response> {
   const reqs = requirements(cfg, price);
   const paymentRequired = (error?: string) => {
-    const body = { x402Version: 2, ...(error ? { error } : {}), resource: { url: req.url, description: price.description, mimeType: "application/json" }, accepts: [reqs] };
+    const body = {
+      x402Version: 2,
+      error: error ?? "Payment required",
+      resource: { url: req.url.split("?")[0], description: price.description, mimeType: "application/json", ...SERVICE },
+      accepts: [reqs],
+      extensions: { bazaar: bazaar(price) },
+    };
     return new Response(JSON.stringify(body), {
       status: 402,
       headers: { "Content-Type": "application/json", "PAYMENT-REQUIRED": enc(body), "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE", ...cors },
@@ -79,7 +196,7 @@ export async function paid(req: Request, cfg: X402Config, price: Priced, cors: R
   if (!header) return paymentRequired();
   let paymentPayload: unknown;
   try {
-    paymentPayload = JSON.parse(atob(header));
+    paymentPayload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(header), (c) => c.charCodeAt(0))));
   } catch {
     return paymentRequired("payment header isn't base64 JSON");
   }
