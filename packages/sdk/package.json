@@ -41,5 +41,11 @@
   ],
   "devDependencies": {
     "viem": "^2.58.13"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bugs": {
+    "url": "https://github.com/RWA-ID/x402card/issues"
   }
 }
