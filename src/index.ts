@@ -25,9 +25,9 @@
 //   /keys/:keyid           the same key in the agent-registry shape Visa's reference merchant fetches
 //   /demo-merchant/*       a merchant that verifies TAP signatures, for the demo
 //   cron (every minute)    anomaly check -> freeze
-import { createPublicClient, http, verifyMessage, type Address, type Hex, type PublicClient } from "viem";
+import { createPublicClient, http, verifyMessage, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { base, mainnet } from "viem/chains";
-import { viemReader } from "@x402identity/payee";
+import { verifyPayee, viemReader } from "@x402identity/payee";
 import { AirwallexClient, KvTokenStore } from "./airwallex/client.ts";
 import { AuthError, EmailAuth } from "./auth/email.ts";
 import { FROM_APPROVALS, FROM_HELLO, accessRequestEmail, approvalEmail, claimEmail, resendMailer, type Mailer } from "./auth/mail.ts";
@@ -42,7 +42,8 @@ import { verifyTap } from "@xcard/core";
 import { handleV1 } from "./v1.ts";
 import { MerchantError, Merchants, liveProbe } from "./merchants.ts";
 import { Connections } from "./issuers/connections.ts";
-import { AirwallexIssuer, CardService, DEMO_CARDS, DEMO_NAMESPACE, ORG_DEFAULT_CAPS, cardWord, describeError, fullName, labelOfKey, normalizeLabel } from "./service.ts";
+import { x402Config } from "./x402.ts";
+import { AirwallexIssuer, CardService, DEMO_CARDS, DEMO_NAMESPACE, ORG_DEFAULT_CAPS, ServiceError, cardWord, describeError, fullName, labelOfKey, normalizeLabel } from "./service.ts";
 import { Store } from "./store.ts";
 import { advanceBatch, advanceRunning, batchFor, batchView, previewBatch, startBatch } from "./batch.ts";
 import { FakeIssuer } from "./testing.ts";
@@ -65,6 +66,10 @@ export interface Env {
   BASE_RPC_URL?: string;
   /** 64 hex chars: encrypts companies' issuer credentials (issuers/connections.ts). Unset = companies can't connect an issuer. */
   CONNECTIONS_KEY?: string;
+  /** Paid endpoints (x402.ts): the payout wallet on Base, and the facilitator that verifies and settles. Both unset = off. */
+  X402_PAY_TO?: string;
+  X402_FACILITATOR_URL?: string;
+  X402_FACILITATOR_AUTH?: string;
   /** Visa TAP signing key: an Ed25519 private JWK (scripts/tap-keygen.ts). */
   TAP_PRIVATE_KEY?: string;
   /** Local dev only (`wrangler dev --var ISSUER:fake`): in-memory issuer instead of Airwallex. */
@@ -313,6 +318,23 @@ export default {
         cors: CORS,
         merchants: merchants(env, store),
         connections: connections(env, store),
+        x402: x402Config(env),
+        async payeeCheck(name, origin, network, payTo) {
+          // Without a payTo, only the origin is judged (the zero address is never listed, so
+          // "payto-not-listed" then means the origin passed).
+          const pr = { accepts: [{ network: network ?? "eip155:1", payTo: payTo ?? zeroAddress }], extensions: { "payee-name": { info: { name } } } };
+          const [v] = (await verifyPayee(pr, origin, viemReader(ethClient(env)))) ?? [];
+          return { ...(v ?? { verdict: "inconclusive", reason: "no-declaration" }), name, origin, ...(payTo ? { network, pay_to: payTo } : {}), origin_verified: v?.verdict === true || (!payTo && v?.reason === "payto-not-listed") };
+        },
+        async tapVerify(forwarded) {
+          const signer = await tap(env)?.();
+          // Thrown, so the payment isn't settled.
+          if (!signer) throw new ServiceError("tap_not_configured", "TAP isn't configured on this deployment");
+          return verifyTap(forwarded, {
+            resolveKey: async (kid) => (kid === signer.keyid ? signer.publicJwk : null),
+            nonces: { claim: (n, ttl) => store.claimTapNonce(n, ttl) },
+          });
+        },
       });
     }
 

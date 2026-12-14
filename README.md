@@ -51,6 +51,7 @@ The policy is enforced twice: by X Card before anything is sent, and by the card
 - [Integrate: read policy from any ENS client](#integrate-read-a-cards-policy-from-any-ens-client)
 - [Demo accounts and email approvals](#demo-accounts-and-email-approvals)
 - [Integrate: REST API v1 and API keys](#integrate-rest-api-v1-and-api-keys)
+- [Paid checks over x402](#paid-checks-over-x402-usdc-on-base)
 - [Integrate: platforms (approvals API)](#integrate-platforms-approvals-and-oversight)
 - [Integrate: bring your own card issuer](#integrate-bring-your-own-card-issuer)
 - [Compatibility](#compatibility)
@@ -687,6 +688,18 @@ Default: `cards:read` + `cards:write`. At most 10 keys per account; `DELETE /v1/
 | `POST` / `GET` | `/v1/batches`, `/v1/batches/:id`, `/v1/batches/:id/start` | `batches:write` |
 
 Agent tokens (`x4c_…`) work on `/v1` too: their own card only, `cards:read` + `payments:write`. Errors are `{ "error": { "code", "message" } }` with 401 (no or bad token), 403 (scope or reach), 404, 409 (state) or 400. `/api/*` stays as the console's private API.
+
+## Paid checks over x402 (USDC on Base)
+
+Three checks are sold per call over [x402](https://github.com/x402-foundation/x402), no account needed. They settle in USDC on Base to X Card's 2-of-3 Safe (`0x5A578eDdD28Bac066464BB2462ff052a65103602`). `GET /v1/x402` lists them with their exact payment terms.
+
+| Endpoint | Price | Answers |
+|---|---|---|
+| `POST /v1/x402/payee-check` `{name, origin, network?, pay_to?}` | $0.002 | Does this checkout origin (and payout address) belong to the ENS-named merchant? |
+| `POST /v1/x402/tap-verify` `{url, method?, headers}` | $0.001 | Is this agent request's Visa TAP signature valid, fresh and not replayed? |
+| `POST /v1/x402/policy-check` `{name, amount, currency, mcc}` | $0.001 | Would this payment pass the card's public policy? |
+
+A call without payment gets `402` with the terms in `PAYMENT-REQUIRED` (x402 v2; `X-PAYMENT` from v1 clients is accepted too). X Card checks the input first, so a bad request is a free `400`; then it has the facilitator verify the payment, does the check, settles, and returns the receipt in `PAYMENT-RESPONSE`. If the check fails or the settlement fails, nothing is charged and no result is returned.
 
 ## Integrate: platforms (approvals and oversight)
 
@@ -1455,6 +1468,7 @@ src/
   issuers/registry.ts   issuer adapters (Airwallex) and their capabilities
   issuers/connections.ts  a company's own issuer account: sealed credentials, per-card routing
   issuers/conformance.ts  the contract every adapter passes
+  x402.ts               paid endpoints: 402 terms, facilitator verify/settle (USDC on Base)
   store.ts              KV layout
   ens/gateway.ts        CCIP-Read gateway + signing
   policy/engine.ts      records → controls, funding decisions, anomaly rules
