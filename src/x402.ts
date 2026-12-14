@@ -177,7 +177,13 @@ const enc = (v: unknown) => {
  * the settlement receipt; a work() that throws or returns a non-2xx isn't settled,
  * so the client isn't charged for an error.
  */
-export async function paid(req: Request, cfg: X402Config, price: Priced, cors: Record<string, string>, work: () => Promise<Response>): Promise<Response> {
+/** The facilitator's verify answer: payer is the wallet that signed the payment. */
+export interface Verified {
+  isValid: true;
+  payer?: string;
+}
+
+export async function paid(req: Request, cfg: X402Config, price: Priced, cors: Record<string, string>, work: (v: Verified) => Promise<Response>): Promise<Response> {
   const reqs = requirements(cfg, price);
   const paymentRequired = (error?: string) => {
     const body = {
@@ -215,7 +221,7 @@ export async function paid(req: Request, cfg: X402Config, price: Priced, cors: R
   if (!v) return paymentRequired("facilitator unavailable, nothing was charged");
   if (v.isValid !== true) return paymentRequired(String(v.invalidReason ?? "payment not valid"));
 
-  const res = await work();
+  const res = await work(v as unknown as Verified);
   if (!res.ok) return res;
   const s = await call("settle").catch(() => null);
   if (!s || s.success !== true) return paymentRequired(String(s?.errorReason ?? "settlement failed, nothing was charged"));

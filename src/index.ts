@@ -43,6 +43,7 @@ import { handleV1 } from "./v1.ts";
 import { MerchantError, Merchants, liveProbe } from "./merchants.ts";
 import { Connections } from "./issuers/connections.ts";
 import { x402Config } from "./x402.ts";
+import { AttachedIssuer, Programs } from "./programs.ts";
 import { AirwallexIssuer, CardService, DEMO_CARDS, DEMO_NAMESPACE, ORG_DEFAULT_CAPS, ServiceError, cardWord, describeError, fullName, labelOfKey, normalizeLabel } from "./service.ts";
 import { Store } from "./store.ts";
 import { advanceBatch, advanceRunning, batchFor, batchView, previewBatch, startBatch } from "./batch.ts";
@@ -129,7 +130,6 @@ export function ethClient(env: Env): PublicClient {
  * handles its own listings).
  */
 export function merchants(env: Env, store: Store): Merchants {
-  const baseClient = createPublicClient({ chain: base, transport: http(env.BASE_RPC_URL) });
   return new Merchants({
     store,
     probe: liveProbe,
@@ -139,12 +139,39 @@ export function merchants(env: Env, store: Store): Merchants {
       if (RESERVED_KEYS.has(key) || (await store.getCard(key)) || (await store.getOrg(slug))) return false;
       return !(await store.getHold(slug));
     },
-    // Ethereum and Base check smart wallets too (ERC-1271/6492); other EVM chains, EOAs only.
-    async verifySignature(network, address, message, signature) {
-      if (network === "eip155:1") return ethClient(env).verifyMessage({ address, message, signature });
-      if (network === "eip155:8453") return baseClient.verifyMessage({ address, message, signature });
-      return verifyMessage({ address, message, signature });
+    verifySignature: merchantsVerify(env),
+  });
+}
+
+/** Ethereum and Base check smart wallets too (ERC-1271/6492); other EVM chains, EOAs only. */
+function merchantsVerify(env: Env) {
+  const baseClient = createPublicClient({ chain: base, transport: http(env.BASE_RPC_URL) });
+  return async (network: string, address: Address, message: string, signature: Hex) => {
+    if (network === "eip155:1") return ethClient(env).verifyMessage({ address, message, signature });
+    if (network === "eip155:8453") return baseClient.verifyMessage({ address, message, signature });
+    return verifyMessage({ address, message, signature });
+  };
+}
+
+/** Issuers' card programs (programs.ts). svc is passed lazily: the service builds attached issuers from this. */
+export function programs(env: Env, store: Store, svc: () => CardService): Programs {
+  const ms = merchants(env, store);
+  return new Programs({
+    store,
+    probe: liveProbe,
+    svc,
+    async slugFree(slug, domain) {
+      if (RESERVED_LABELS.has(slug)) return false;
+      const key = `${slug}.${DEMO_CARDS.parent}`;
+      if (RESERVED_KEYS.has(key) || (await store.getCard(key)) || (await store.getOrg(slug))) return false;
+      const hold = await store.getHold(slug);
+      if (!hold) return true;
+      // The same company may list its merchant name and run a card program under it.
+      const m = await ms.get(slug);
+      return hold.kind === "merchant" && m?.domain === domain;
     },
+    verifySignature: (network, address, message, signature) => merchantsVerify(env)(network, address, message, signature),
+    mintAgentToken: (label) => mintAgentToken(store, label),
   });
 }
 
@@ -166,16 +193,23 @@ export function service(env: Env, store: Store, origin?: string): CardService {
   const eth = ethClient(env);
   const send = env.RESEND_API_KEY ? resendMailer(env.RESEND_API_KEY) : undefined;
   const conns = connections(env, store);
-  return new CardService(store, issuer, {
-    ...(conns ? {
-      issuers: {
-        forCard: (org, id) => conns.issuer(org, id),
-        async forNew(org) {
-          const c = await conns.get(org);
-          return c ? { issuer: await conns.issuer(org, c.id), connection: c.id } : null;
-        },
+  let svc: CardService;
+  const progs = programs(env, store, () => svc);
+  svc = new CardService(store, issuer, {
+    issuers: {
+      async forCard(org, id) {
+        if (id === `program:${org}`) return new AttachedIssuer(store, progs, org);
+        if (!conns) throw new ServiceError("disconnected", "issuer connections aren't configured on this deployment");
+        return conns.issuer(org, id);
       },
-    } : {}),
+      async forNew(org) {
+        const c = conns ? await conns.get(org) : null;
+        if (c && conns) return { issuer: await conns.issuer(org, c.id), connection: c.id };
+        // A card program without its own issuer account: attached cards.
+        if (await progs.get(org)) return { issuer: new AttachedIssuer(store, progs, org), connection: `program:${org}` };
+        return null;
+      },
+    },
     ...(send ? {
       sendClaim: async (c) => {
         const r = c.records;
@@ -209,6 +243,7 @@ export function service(env: Env, store: Store, origin?: string): CardService {
     checkPayee: ensPayeeChecker(viemReader(eth)),
     approverAuth: ensApproverAuth(eth),
   });
+  return svc;
 }
 
 function json(data: unknown, status = 200): Response {
