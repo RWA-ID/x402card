@@ -107,7 +107,7 @@ export function openapi(origin: string) {
       "/v1/merchants/{slug}/payto": {
         post: op("Add a payout wallet with its signature", "merchants:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" }, description: "The name\u2019s label: acme for acme.xcard.eth" }], requestBody: jsonBody({ type: "object", required: ["network", "address", "signature"], properties: { network: { type: "string" }, address: { type: "string" }, signature: { type: "string" } } }) }),
       },
-      "/v1/issuers": { get: op("Issuer adapters: credential fields, environments, capabilities", null) },
+      "/v1/issuers": { get: op("Issuer adapters: credential fields, environments, capabilities", null, { security: [] }) },
       "/v1/org/issuer": {
         get: op("The company's connected issuer account (operators)", null),
         put: op("Connect or rotate the company's issuer credentials (operator, signed-in session only; checked before saving)", null, {
