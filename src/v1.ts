@@ -138,6 +138,13 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
       return json({ message: Merchants.paytoMessage(m.slug, network, address) });
     }
 
+    // Public: which issuers can be connected and what each enforces.
+    if (path === "/v1/issuers" && method === "GET") {
+      return json({
+        issuers: Object.values(ADAPTERS).map((a) => ({ id: a.id, name: a.name, fields: a.fields, environments: a.environments, capabilities: Object.fromEntries(a.environments.map((e) => [e, a.capabilities(e)])) })),
+        capabilities: CAPABILITIES,
+      });
+    }
     const token = (req.headers.get("Authorization") ?? "").match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
     if (!token) return fail("unauthorized", "send Authorization: Bearer <API key, agent token or session>");
 
@@ -197,12 +204,6 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
     }
 
     // A company's issuer account. Credentials are a person's to set: a session only, never a key.
-    if (path === "/v1/issuers" && method === "GET") {
-      return json({
-        issuers: Object.values(ADAPTERS).map((a) => ({ id: a.id, name: a.name, fields: a.fields, environments: a.environments, capabilities: Object.fromEntries(a.environments.map((e) => [e, a.capabilities(e)])) })),
-        capabilities: CAPABILITIES,
-      });
-    }
     if (path === "/v1/org/issuer") {
       const org = who.email ? await d.store.orgOf(who.email) : null;
       if (!org) return fail("forbidden", "only a company's operator manages its issuer connection");

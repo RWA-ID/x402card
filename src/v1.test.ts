@@ -181,7 +181,7 @@ test("v1: a company's issuer connection is its operators', set from a session on
   const outsider = await signIn("someone@v1else.com");
   const key = (await call("POST", "/v1/keys", {}, ops)).body.key;
 
-  const list = await call("GET", "/v1/issuers", undefined, key);
+  const list = await call("GET", "/v1/issuers");
   assert.equal(list.body.issuers[0].id, "airwallex");
   assert.deepEqual(list.body.issuers[0].fields.map((f: any) => f.key), ["client_id", "api_key"]);
 
