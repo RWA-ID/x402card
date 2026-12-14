@@ -4,14 +4,26 @@
   "description": "xcard: the X Card command line. Issue cards, run CSV batches, read policies, claim merchant names.",
   "license": "MIT",
   "type": "module",
-  "repository": { "type": "git", "url": "git+https://github.com/RWA-ID/x402card.git", "directory": "packages/cli" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RWA-ID/x402card.git",
+    "directory": "packages/cli"
+  },
   "homepage": "https://x-card.dev",
-  "bin": { "xcard": "./dist/cli.js" },
-  "files": ["dist"],
-  "engines": { "node": ">=22" },
+  "bin": {
+    "xcard": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "tsc -p .",
     "test": "node --test 'src/**/*.test.ts'"
   },
-  "dependencies": { "@xcard/sdk": "0.0.0" }
+  "dependencies": {
+    "@xcard/sdk": "0.1.0"
+  }
 }
