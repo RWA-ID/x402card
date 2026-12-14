@@ -251,14 +251,7 @@ export class Merchants {
 
   // ---- internals ----
 
-  private async proves(domain: string, token: string): Promise<Method | null> {
-    if (!TOKEN.test(token)) return null;
-    const txt = await this.d.probe.txt(txtName(domain)).catch(() => [] as string[]);
-    if (txt.some((t) => t.trim() === txtValue(token))) return "dns";
-    const file = await this.d.probe.wellKnown(domain).catch(() => null);
-    if (file && typeof file === "object" && (file as Record<string, unknown>)["xcard-verify"] === token) return "well-known";
-    return null;
-  }
+  private proves(domain: string, token: string) { return proveDomain(this.d.probe, domain, token); }
 
   private async owned(email: string, slug: string) {
     const m = await this.get(slug);
@@ -299,12 +292,30 @@ export function gatewayRecords(m: Merchant): Record<string, string> {
   };
 }
 
+/** Is the token published for this domain, by DNS TXT or the well-known file? Shared with programs.ts. */
+export async function proveDomain(probe: Probe, domain: string, token: string): Promise<Method | null> {
+  if (!TOKEN.test(token)) return null;
+  const txt = await probe.txt(txtName(domain)).catch(() => [] as string[]);
+  if (txt.some((t) => t.trim() === txtValue(token))) return "dns";
+  const file = await probe.wellKnown(domain).catch(() => null);
+  if (file && typeof file === "object" && (file as Record<string, unknown>)["xcard-verify"] === token) return "well-known";
+  return null;
+}
+
+export const newToken = () => hex(16);
+
+export function proofInstructions(domain: string, token: string) {
+  return {
+    dns: { type: "TXT", name: txtName(domain), value: txtValue(token) },
+    well_known: { url: `https://${domain}/.well-known/xcard.json`, body: { "xcard-verify": token } },
+  };
+}
+
 function instructions(c: MerchantClaim) {
   return {
     domain: c.domain,
     names: slugCandidates(c.domain).map((s) => `${s}.${PARENT}`),
-    dns: { type: "TXT", name: txtName(c.domain), value: txtValue(c.token) },
-    well_known: { url: `https://${c.domain}/.well-known/xcard.json`, body: { "xcard-verify": c.token } },
+    ...proofInstructions(c.domain, c.token),
   };
 }
 

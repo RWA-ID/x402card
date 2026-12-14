@@ -14,6 +14,7 @@ import { PRICES, paid, requirements, type X402Config } from "./x402.ts";
 import { ApiKeyError, SCOPES, apiKeyFor, createApiKey, listApiKeys, revokeApiKey, type Scope } from "./apikeys.ts";
 import { McpServer, authenticate, type Caller } from "./mcp.ts";
 import { MerchantError, Merchants, view as merchantView } from "./merchants.ts";
+import { ProgramError, TERMS, cardPrice, walletMessage, type Programs, type Term } from "./programs.ts";
 import { ConnectionError, type Connections } from "./issuers/connections.ts";
 import { ADAPTERS, CAPABILITIES } from "./issuers/registry.ts";
 import { emailCards } from "./oauth/access.ts";
@@ -30,6 +31,7 @@ export interface V1Deps {
   origin: string;
   cors: Record<string, string>;
   merchants: Merchants;
+  programs: Programs;
   connections: Connections | null;
   /** Paid endpoints over x402 on Base; null = off on this deployment. */
   x402: X402Config | null;
@@ -47,7 +49,7 @@ const ALL = new Set(Object.keys(SCOPES) as Scope[]);
 const STATUS: Record<string, number> = {
   unauthorized: 401,
   credentials_rejected: 422, in_use: 409, not_configured: 503, disconnected: 409, not_supported: 409,
-  not_verified: 422, needs_review: 409, bad_signature: 403,
+  not_verified: 422, needs_review: 409, bad_signature: 403, wrong_payer: 403, no_wallet: 409,
   forbidden: 403, not_holder: 403, not_approver: 403, not_email_approver: 403, approver_cannot_sign: 403, insufficient_scope: 403,
   not_found: 404,
   exists: 409, already_decided: 409, claimed: 409, busy: 409, frozen: 409, limit_reached: 409, too_many_keys: 409, policy_changed: 409,
@@ -65,7 +67,7 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
   try {
     return await route();
   } catch (e) {
-    if (e instanceof ApiKeyError || e instanceof MerchantError || e instanceof ConnectionError) return fail(e.code, e.message);
+    if (e instanceof ApiKeyError || e instanceof MerchantError || e instanceof ConnectionError || e instanceof ProgramError) return fail(e.code, e.message);
     if (e instanceof BodyError) return fail("bad_input", e.message);
     const err = describeError(e);
     return fail(err.code, err.message);
@@ -86,9 +88,60 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
     // verify and settle, so nobody pays for a bad request.
     if (path === "/v1/x402" && method === "GET") {
       return json(d.x402
-        ? { enabled: true, endpoints: Object.fromEntries(Object.entries(PRICES).map(([k, p]) => [`POST /v1/x402/${k}`, { usdc: Number(p.amount) / 1e6, description: p.description, accepts: [requirements(d.x402!, p)] }])) }
+        ? {
+            enabled: true,
+            endpoints: Object.fromEntries(Object.entries(PRICES).map(([k, p]) => [`POST /v1/x402/${k}`, { usdc: Number(p.amount) / 1e6, description: p.description, accepts: [requirements(d.x402!, p)] }])),
+            card_programs: {
+              setup: "POST /v1/x402/cards {name, term, policy, issuer_ref?}",
+              renew: "POST /v1/x402/cards/{name}/renew {term}",
+              terms_usdc: Object.fromEntries(Object.entries(TERMS).map(([k, t]) => [`${k}_months`, Number(t.amount) / 1e6])),
+              register: "a program is registered first (free): POST /v1/programs/claims, then verify, then add the paying wallet",
+            },
+          }
         : { enabled: false });
     }
+    // Card programs, paid per term. Settled before the card is made (it can't be undone);
+    // the payer must be a wallet registered to the card's program, checked before settling.
+    const renewing = path.match(/^\/v1\/x402\/cards\/([^/]+)\/renew$/);
+    if ((path === "/v1/x402/cards" || renewing) && method === "POST") {
+      if (!d.x402) return fail("not_configured", "paid endpoints aren't enabled on this deployment");
+      const hasPayment = Boolean(req.headers.get("PAYMENT-SIGNATURE") || req.headers.get("X-PAYMENT"));
+      let b: Record<string, unknown> = {};
+      try {
+        b = await body(req);
+      } catch (e) {
+        if (hasPayment) throw e;
+      }
+      const term = (Number(b.term) in TERMS ? Number(b.term) : 3) as Term;
+      const price = cardPrice(renewing ? "renew" : "setup", term);
+      if (!hasPayment) return paid(req, d.x402, price, d.cors, async () => { throw new Error("unreachable: no payment"); });
+      const prep = renewing
+        ? await d.programs.prepareRenew(decodeURIComponent(renewing[1]), b)
+        : await d.programs.prepareSetup(b);
+      let locked = false;
+      const settleFirst = {
+        async precheck(v: { payer?: string }) {
+          try {
+            d.programs.assertPayer(prep.program, v.payer);
+          } catch (e) {
+            return fail((e as ProgramError).code, (e as ProgramError).message);
+          }
+          if (!(await d.programs.lock(prep.name))) return fail("busy", `${prep.name} is being set up or renewed; try again in a minute (nothing was charged)`);
+          locked = true;
+          return null;
+        },
+        owed: (receipt: Record<string, unknown>, v: { payer?: string }, why: string) => d.programs.owed(receipt, v.payer, prep.name, why),
+      };
+      try {
+        return await paid(req, d.x402, price, d.cors, async () => {
+          const out = "t" in prep ? await d.programs.renew(prep) : await d.programs.setup(prep);
+          return json(out, "t" in prep ? 200 : 201);
+        }, { settleFirst });
+      } finally {
+        if (locked) await d.programs.unlock(prep.name);
+      }
+    }
+
     const x = path.match(/^\/v1\/x402\/(payee-check|tap-verify|policy-check)$/);
     if (x && method === "POST") {
       if (!d.x402) return fail("not_configured", "paid endpoints aren't enabled on this deployment");
@@ -129,6 +182,16 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
         };
       }
       return paid(req, d.x402, PRICES[x[1]], d.cors, work);
+    }
+
+    const pubProgram = path.match(/^\/v1\/programs\/([a-z0-9-]+)(\/wallet-message)?$/);
+    if (pubProgram && method === "GET") {
+      const p = await d.programs.get(pubProgram[1]);
+      if (!p) return fail("not_found", `${pubProgram[1]}.xcard.eth isn't a card program`);
+      if (!pubProgram[2]) return json(d.programs.publicView(p));
+      const address = new URL(req.url).searchParams.get("address") ?? "";
+      if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return fail("bad_input", "pass ?address=0x…");
+      return json({ message: walletMessage(p.slug, address) });
     }
 
     const pubMerchant = path.match(/^\/v1\/merchants\/([a-z0-9-]+)(\/payto-message)?$/);
@@ -205,6 +268,22 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
       }
       if (m && m[2] && !m[3] && method === "POST") return json(await d.merchants.addPayto(email, m[1], await body(req)));
       if (m && m[3] && method === "DELETE") return json(await d.merchants.removePayto(email, m[1], decodeURIComponent(m[3])));
+      return fail("not_found", "no such route; see /v1/openapi.json");
+    }
+
+    if (path === "/v1/programs" || path.startsWith("/v1/programs/")) {
+      if (!who.email) return fail("forbidden", "card programs belong to a person: use an API key or a signed-in session");
+      if (!who.scopes.has("programs:write")) return fail("insufficient_scope", "this key lacks the programs:write scope");
+      const email = who.email;
+      if (path === "/v1/programs" && method === "GET") return json({ programs: await d.programs.mine(email) });
+      if (path === "/v1/programs/claims" && method === "POST") return json(await d.programs.claim(email, (await body(req)).domain), 201);
+      const v = path.match(/^\/v1\/programs\/claims\/([0-9a-f-]{36})\/verify$/);
+      if (v && method === "POST") return json(await d.programs.verify(email, v[1]));
+      const w = path.match(/^\/v1\/programs\/([a-z0-9-]+)\/wallets(?:\/(0x[0-9a-fA-F]{40}))?$/);
+      if (w && !w[2] && method === "POST") return json(await d.programs.addWallet(email, w[1], await body(req)));
+      if (w && w[2] && method === "DELETE") return json(await d.programs.removeWallet(email, w[1], w[2]));
+      const h = path.match(/^\/v1\/programs\/([a-z0-9-]+)\/webhook$/);
+      if (h && method === "PUT") return json(await d.programs.setWebhook(email, h[1], (await body(req)).url));
       return fail("not_found", "no such route; see /v1/openapi.json");
     }
 

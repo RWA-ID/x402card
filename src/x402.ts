@@ -177,7 +177,25 @@ const enc = (v: unknown) => {
  * the settlement receipt; a work() that throws or returns a non-2xx isn't settled,
  * so the client isn't charged for an error.
  */
-export async function paid(req: Request, cfg: X402Config, price: Priced, cors: Record<string, string>, work: () => Promise<Response>): Promise<Response> {
+/** The facilitator's verify answer: payer is the wallet that signed the payment. */
+export interface Verified {
+  isValid: true;
+  payer?: string;
+}
+
+export interface PaidOptions {
+  /**
+   * Settle before work, for work that can't be undone (issuing a card). precheck runs after
+   * verify and before settle: a Response from it is returned and nothing is charged.
+   * A work() that fails after settling is recorded via owed() for a refund.
+   */
+  settleFirst?: {
+    precheck(v: Verified): Promise<Response | null>;
+    owed(receipt: Record<string, unknown>, v: Verified, why: string): Promise<void>;
+  };
+}
+
+export async function paid(req: Request, cfg: X402Config, price: Priced, cors: Record<string, string>, work: (v: Verified) => Promise<Response>, opts: PaidOptions = {}): Promise<Response> {
   const reqs = requirements(cfg, price);
   const paymentRequired = (error?: string) => {
     const body = {
@@ -215,12 +233,33 @@ export async function paid(req: Request, cfg: X402Config, price: Priced, cors: R
   if (!v) return paymentRequired("facilitator unavailable, nothing was charged");
   if (v.isValid !== true) return paymentRequired(String(v.invalidReason ?? "payment not valid"));
 
-  const res = await work();
+  const verified = v as unknown as Verified;
+  const receipted = (res: Response, s: Record<string, unknown>) => {
+    const out = new Response(res.body, res);
+    out.headers.set("PAYMENT-RESPONSE", enc(s));
+    out.headers.set("Access-Control-Expose-Headers", "PAYMENT-REQUIRED, PAYMENT-RESPONSE");
+    return out;
+  };
+  if (opts.settleFirst) {
+    const stop = await opts.settleFirst.precheck(verified);
+    if (stop) return stop;
+    const s = await call("settle").catch(() => null);
+    if (!s || s.success !== true) return paymentRequired(String(s?.errorReason ?? "settlement failed, nothing was charged"));
+    let res: Response;
+    try {
+      res = await work(verified);
+    } catch (e) {
+      res = new Response(JSON.stringify({ error: { code: "internal", message: "paid, but the work failed: the payment is recorded for a refund; write to hello@x-card.dev with this receipt" } }), { status: 500, headers: { "Content-Type": "application/json", ...cors } });
+      await opts.settleFirst.owed(s, verified, e instanceof Error ? e.message : String(e)).catch(() => undefined);
+      return receipted(res, s);
+    }
+    if (!res.ok) await opts.settleFirst.owed(s, verified, `work returned ${res.status}`).catch(() => undefined);
+    return receipted(res, s);
+  }
+
+  const res = await work(verified);
   if (!res.ok) return res;
   const s = await call("settle").catch(() => null);
   if (!s || s.success !== true) return paymentRequired(String(s?.errorReason ?? "settlement failed, nothing was charged"));
-  const out = new Response(res.body, res);
-  out.headers.set("PAYMENT-RESPONSE", enc(s));
-  out.headers.set("Access-Control-Expose-Headers", "PAYMENT-REQUIRED, PAYMENT-RESPONSE");
-  return out;
+  return receipted(res, s);
 }
