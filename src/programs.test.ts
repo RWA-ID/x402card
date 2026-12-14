@@ -318,3 +318,17 @@ test("cards: a program's owner lists its cards with their terms", async () => {
   assert.deepEqual([list[0].name, list[0].status, list[0].issuer_ref, list[0].limit_tx], ["g.acme.xcard.eth", "active", "r1", "50"]);
   await assert.rejects(progs.cards("other@x.com", "acme"), /isn't one of your/);
 });
+
+test("renew 402: one catalog entry for every card (Bazaar routeTemplate + pathParams)", async () => {
+  const { env } = setup();
+  const r = await post(env, "/v1/x402/cards/agent-1.acme.xcard.eth/renew", { term: 6 }, false);
+  assert.equal(r.status, 402);
+  const bz = r.body.extensions.bazaar;
+  assert.equal(bz.routeTemplate, "/v1/x402/cards/:name/renew");
+  assert.match(bz.routeTemplate, /^\/[a-zA-Z0-9_/:.\-~%]+$/, "passes the spec's isValidRouteTemplate pattern");
+  assert.deepEqual(bz.info.input.pathParams, { name: "agent-1.acme.xcard.eth" });
+  assert.ok(bz.schema.properties.input.properties.pathParams, "allowed by the input schema");
+  assert.equal(r.body.accepts[0].amount, "1750000");
+  const setupBz = (await post(env, "/v1/x402/cards", undefined, false)).body.extensions.bazaar;
+  assert.equal(setupBz.routeTemplate, undefined, "static routes carry none");
+});
