@@ -14,7 +14,7 @@ import type { TapSigner, TapTag } from "@xcard/core";
 import { type CardPolicy, PolicyError, type TextRecords, isEmail, maskEmail, parseRecords, toRecords } from "@xcard/core";
 import { describeChanges, planChanges, type PolicyChange, type PolicyInput } from "@xcard/core";
 import { sha256Hex } from "./mcp.ts";
-import type { Org, Store } from "./store.ts";
+import type { CardRef, Org, Store } from "./store.ts";
 
 /** The Airwallex surface the service needs; faked in tests. */
 export interface Issuer {
@@ -46,7 +46,12 @@ export interface ChargeResult {
 
 export class AirwallexIssuer implements Issuer {
   private awx: AirwallexClient;
-  constructor(awx: AirwallexClient) { this.awx = awx; }
+  private sandbox: boolean;
+  /** sandbox false = a live account: X Card can't place charges there, merchants do. */
+  constructor(awx: AirwallexClient, opts: { sandbox?: boolean } = {}) {
+    this.awx = awx;
+    this.sandbox = opts.sandbox ?? true;
+  }
 
   async createCardholder(email: string) {
     const h = await issuing.createDelegateCardholder(this.awx, email);
@@ -66,6 +71,7 @@ export class AirwallexIssuer implements Issuer {
     return b?.available_amount ?? 0;
   }
   async simulateCharge(cardId: string, c: SimulatedCharge): Promise<ChargeResult> {
+    if (!this.sandbox) throw new ServiceError("not_supported", "on a live issuer account the merchant charges the card; X Card checks the payment against the policy but can't place the charge");
     try {
       const ev = await new AirwallexSandboxSimulator(this.awx).charge({ cardId, ...c });
       return ev.process_result === "DECLINED" || ev.failure_reason
@@ -220,6 +226,14 @@ export type FundingResult =
   | { decision: "denied"; reason: string };
 
 export interface ServiceOptions {
+  /**
+   * Company-owned issuers (issuers/connections.ts). forCard: the issuer a card was
+   * issued on; forNew: the one a company's new cards go on, or null for X Card's sandbox.
+   */
+  issuers?: {
+    forCard(org: string, connection: string): Promise<Issuer>;
+    forNew(org: string): Promise<{ issuer: Issuer; connection: string } | null>;
+  };
   approvalSecret: string;
   cardholderEmail: string; // base address; +<label>-<ts> is appended
   /** Approval page link; "{id}" is replaced with the approval id. */
@@ -475,12 +489,15 @@ export class CardService {
     if (label.split(".").length === 3 && label.endsWith(`.${DEMO_CARDS.parent}`) && (await this.store.getHold(labelOfKey(label)))) throw new ServiceError("reserved", `${fullName(label)} is reserved`);
 
     const policy = parseRecords({ "card.status": "active", ...records });
+    // A company that connected its own issuer issues there; everyone else, on X Card's sandbox.
+    const own = opts.org && this.opts.issuers ? await this.opts.issuers.forNew(opts.org) : null;
+    const issuer = own?.issuer ?? this.issuer;
     const [user, domain] = this.opts.cardholderEmail.split("@");
-    const holder = await this.issuer.createCardholder(`${user}+${label}-${Date.now()}@${domain}`);
+    const holder = await issuer.createCardholder(`${user}+${label}-${Date.now()}@${domain}`);
 
     // Same request_id on retry, so a retried create can't issue two cards.
     const requestId = await this.store.requestIdFor("issue", label);
-    const card = await this.issuer.createCard({
+    const card = await issuer.createCard({
       cardholderId: holder.cardholderId,
       nickName: fullName(label),
       controls: toAuthorizationControls(policy),
@@ -492,6 +509,7 @@ export class CardService {
       ...(opts.issuedBy ? { issuedBy: opts.issuedBy } : {}),
       ...(opts.org ? { org: opts.org } : {}),
       ...(opts.holder ? { holder: opts.holder } : {}),
+      ...(own ? { connection: own.connection } : {}),
     });
     await this.store.putRecords(label, toRecords(policy));
     await this.store.clearRequestId("issue", label);
@@ -527,9 +545,9 @@ export class CardService {
   }
 
   async requestFunding(name: string, amount: number, currency: string, purpose = ""): Promise<FundingResult> {
-    const { label, policy } = await this.load(name);
+    const { label, policy, ref } = await this.load(name);
     const cur = currency.toUpperCase();
-    const wallet = await this.issuer.walletAvailable(cur);
+    const wallet = await (await this.issuerOf(ref)).walletAvailable(cur);
     const d = decideFunding(policy, { amount, currency: cur }, wallet, this.cfg);
 
     if (d.decision === "deny") return { decision: "denied", reason: d.reason };
@@ -605,7 +623,7 @@ export class CardService {
   private async applyPolicy(label: string, next: CardPolicy, detail: string) {
     const ref = await this.store.getCard(label);
     if (!ref) throw new ServiceError("not_found", `${fullName(label)} has no card`);
-    await this.issuer.updateCard(ref.cardId, { controls: toAuthorizationControls(next) });
+    await (await this.issuerOf(ref)).updateCard(ref.cardId, { controls: toAuthorizationControls(next) });
     await this.store.putRecords(label, toRecords(next));
     await this.store.addEvent(label, { at: Date.now(), kind: "policy", detail });
   }
@@ -761,7 +779,7 @@ export class CardService {
     if (!check.ok) throw new ServiceError(check.code.toLowerCase(), `${check.reason}; the payment can't be released`);
 
     await this.store.putApproval({ ...a, status: "approved" });
-    const charge = await this.issuer.simulateCharge(ref.cardId, { amount: a.amount, currency: a.currency, mcc: h.mcc, merchant: h.merchant });
+    const charge = await (await this.issuerOf(ref)).simulateCharge(ref.cardId, { amount: a.amount, currency: a.currency, mcc: h.mcc, merchant: h.merchant });
     await this.logCharge(label, charge, `${payeeLabel(h.merchant, h.payeeName, h.payeeStatus)} · MCC ${h.mcc} · approved by ${decidedBy}`, a.amount, a.currency);
     const origin = h.merchantUrl ? toOrigin(h.merchantUrl) : null;
     if (charge.approved && origin) await this.store.allowTapCheckout(label, origin);
@@ -777,7 +795,7 @@ export class CardService {
   async freeze(name: string, reason: string): Promise<CardView> {
     const { label, policy, ref } = await this.load(name);
     if (policy.status !== "frozen") {
-      await this.issuer.updateCard(ref.cardId, { status: "INACTIVE" });
+      await (await this.issuerOf(ref)).updateCard(ref.cardId, { status: "INACTIVE" });
       await this.store.putRecords(label, toRecords({ ...policy, status: "frozen" }));
       await this.store.addEvent(label, { at: Date.now(), kind: "frozen", detail: reason });
     }
@@ -787,7 +805,7 @@ export class CardService {
   async unfreeze(name: string, by: string): Promise<CardView> {
     const { label, policy, ref } = await this.load(name);
     if (policy.status === "frozen") {
-      await this.issuer.updateCard(ref.cardId, { status: "ACTIVE" });
+      await (await this.issuerOf(ref)).updateCard(ref.cardId, { status: "ACTIVE" });
       await this.store.putRecords(label, toRecords({ ...policy, status: "active" }));
       await this.store.addEvent(label, { at: Date.now(), kind: "unfrozen", detail: `unfrozen by ${by}` });
     }
@@ -796,7 +814,7 @@ export class CardService {
 
   async listTransactions(name: string): Promise<SafeTransaction[]> {
     const { ref } = await this.load(name);
-    const txs = await this.issuer.listTransactions(ref.cardId);
+    const txs = await (await this.issuerOf(ref)).listTransactions(ref.cardId);
     return txs.map(toSafe);
   }
 
@@ -831,7 +849,7 @@ export class CardService {
       } else if (gate.action === "escalate") {
         result = { ...(await this.holdPayment(label, policy.approver, p, currency, payee, gate.reason)), payee };
       } else {
-        const r = await this.issuer.simulateCharge(ref.cardId, { amount: p.amount, currency, mcc: p.mcc, merchant: p.merchant });
+        const r = await (await this.issuerOf(ref)).simulateCharge(ref.cardId, { amount: p.amount, currency, mcc: p.mcc, merchant: p.merchant });
         await this.logCharge(label, r, detail, p.amount, currency);
         if (r.approved && payee.origin) await this.store.allowTapCheckout(label, payee.origin);
         result = r.approved
@@ -911,7 +929,7 @@ export class CardService {
     const { label, ref } = await this.load(name);
     if (!(c.amount > 0) || !/^\d{4}$/.test(c.mcc)) throw new ServiceError("bad_input", "amount > 0 and a 4-digit mcc are required");
     const currency = c.currency.toUpperCase();
-    const r = await this.issuer.simulateCharge(ref.cardId, { ...c, currency });
+    const r = await (await this.issuerOf(ref)).simulateCharge(ref.cardId, { ...c, currency });
     await this.logCharge(label, r, `${c.merchant ?? "Merchant"} · MCC ${c.mcc}`, c.amount, currency);
     return r;
   }
@@ -933,7 +951,7 @@ export class CardService {
     const blocked = events
       .filter((e) => e.kind === "blocked" && e.code && e.code !== "CARD_FROZEN" && e.at > since)
       .map((e) => ({ at: e.at, code: e.code! }));
-    const txs = (await this.issuer.listTransactions(ref.cardId))
+    const txs = (await (await this.issuerOf(ref)).listTransactions(ref.cardId))
       .filter((t) => !t.transaction_date || Date.parse(t.transaction_date) > since);
     const verdict = evaluateActivity(policy, txs, Date.now(), this.cfg, blocked);
     if (verdict.action !== "freeze") return { frozen: false };
@@ -955,9 +973,16 @@ export class CardService {
     const ref = await this.store.getCard(label);
     if (!ref) throw new ServiceError("not_found", `${fullName(label)} has no card`);
     const next = { ...policy, limitMonthly: roundMajor(policy.limitMonthly + amount, policy.currencies[0]) };
-    await this.issuer.updateCard(ref.cardId, { controls: toAuthorizationControls(next) });
+    await (await this.issuerOf(ref)).updateCard(ref.cardId, { controls: toAuthorizationControls(next) });
     await this.store.putRecords(label, toRecords(next));
     return next.limitMonthly;
+  }
+
+  /** The issuer this card lives on: its company's connection, or X Card's sandbox. */
+  private async issuerOf(ref: CardRef): Promise<Issuer> {
+    if (!ref.connection) return this.issuer;
+    if (!ref.org || !this.opts.issuers) throw new ServiceError("disconnected", "this card's issuer connection isn't available");
+    return this.opts.issuers.forCard(ref.org, ref.connection);
   }
 
   private async load(name: string) {

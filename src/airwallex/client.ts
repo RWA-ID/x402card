@@ -3,6 +3,7 @@
 // newRequestId() and reuse it only when retrying that same operation.
 
 export const SANDBOX_BASE_URL = "https://api.sandbox.airwallex.com/api/v1";
+export const PRODUCTION_BASE_URL = "https://api.airwallex.com/api/v1";
 
 // Refresh well before the 30-minute expiry; this Mac's clock has run slow.
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
@@ -30,15 +31,17 @@ const KV_TOKEN_KEY = "awx:token";
 
 export class KvTokenStore implements TokenStore {
   private kv: KVNamespace;
-  constructor(kv: KVNamespace) { this.kv = kv; }
-  async get() { return this.kv.get<CachedToken>(KV_TOKEN_KEY, "json"); }
+  private key: string;
+  /** key: one cache entry per set of credentials (a company's connection gets its own). */
+  constructor(kv: KVNamespace, key = KV_TOKEN_KEY) { this.kv = kv; this.key = key; }
+  async get() { return this.kv.get<CachedToken>(this.key, "json"); }
   async put(token: CachedToken) {
     const ttlSeconds = Math.floor((token.expiresAt - Date.now()) / 1000);
     // KV rejects TTLs under 60s; a token that close to expiry isn't worth caching.
     if (ttlSeconds < 60) return;
-    await this.kv.put(KV_TOKEN_KEY, JSON.stringify(token), { expirationTtl: ttlSeconds });
+    await this.kv.put(this.key, JSON.stringify(token), { expirationTtl: ttlSeconds });
   }
-  async clear() { await this.kv.delete(KV_TOKEN_KEY); }
+  async clear() { await this.kv.delete(this.key); }
 }
 
 export class AirwallexError extends Error {

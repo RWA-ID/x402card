@@ -13,6 +13,7 @@ const env = {
   GATEWAY_SIGNER_KEY: "0x" + "11".repeat(32),
   RESEND_API_KEY: "re_test",
   APPROVAL_URL: "https://x-card.dev/approve#{id}",
+  CONNECTIONS_KEY: "ab".repeat(32),
 } as unknown as Env;
 
 const sent: { to: string[]; text: string }[] = [];
@@ -172,4 +173,24 @@ test("v1: merchant names over the API", async () => {
   assert.equal((await call("GET", "/api/names/v1merchant", undefined, "admin-token")).body.available, false);
   assert.equal((await call("DELETE", "/v1/merchants/v1merchant", undefined, mk)).status, 200);
   assert.equal((await call("GET", "/v1/merchants/v1merchant")).status, 404);
+});
+
+test("v1: a company's issuer connection is its operators', set from a session only", async () => {
+  assert.equal((await call("POST", "/api/orgs", { slug: "v1co", name: "V1 Co", operators: ["ops@v1co.com"] }, "admin-token")).status, 201);
+  const ops = await signIn("ops@v1co.com");
+  const outsider = await signIn("someone@v1else.com");
+  const key = (await call("POST", "/v1/keys", {}, ops)).body.key;
+
+  const list = await call("GET", "/v1/issuers", undefined, key);
+  assert.equal(list.body.issuers[0].id, "airwallex");
+  assert.deepEqual(list.body.issuers[0].fields.map((f: any) => f.key), ["client_id", "api_key"]);
+
+  const none = await call("GET", "/v1/org/issuer", undefined, ops);
+  assert.equal(none.status, 200);
+  assert.equal(none.body.connection, null);
+  assert.equal((await call("GET", "/v1/org/issuer", undefined, outsider)).status, 403, "not an operator");
+  const body = { issuer: "airwallex", environment: "sandbox", credentials: { client_id: "x", api_key: "y" } };
+  assert.equal((await call("PUT", "/v1/org/issuer", body, key)).status, 403, "never with an API key");
+  assert.equal((await call("PUT", "/v1/org/issuer", { ...body, issuer: "nope" }, ops)).status, 400);
+  assert.equal((await call("PUT", "/v1/org/issuer", { ...body, credentials: { client_id: "x" } }, ops)).status, 400);
 });

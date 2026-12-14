@@ -34,9 +34,14 @@ export class FakeIssuer implements Issuer {
 
   async createCardholder(_email: string) { return { cardholderId: crypto.randomUUID() }; }
 
+  private byRequest = new Map<string, string>();
   async createCard(i: { cardholderId: string; nickName: string; controls: AuthorizationControls; requestId: string }) {
     this.createRequestIds.push(i.requestId);
+    // Like Airwallex: a retried request_id returns the card it already made.
+    const seen = this.byRequest.get(i.requestId);
+    if (seen) return { cardId: seen, last4: "4021", status: this.card(seen).status };
     const id = crypto.randomUUID();
+    this.byRequest.set(i.requestId, id);
     this.cards.set(id, { id, status: "ACTIVE", controls: structuredClone(i.controls), txs: [] });
     return { cardId: id, last4: "4021", status: "ACTIVE" };
   }

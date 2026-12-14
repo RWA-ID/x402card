@@ -12,6 +12,8 @@ import { publicRecords } from "@xcard/core";
 import { ApiKeyError, SCOPES, apiKeyFor, createApiKey, listApiKeys, revokeApiKey, type Scope } from "./apikeys.ts";
 import { McpServer, authenticate, type Caller } from "./mcp.ts";
 import { MerchantError, Merchants, view as merchantView } from "./merchants.ts";
+import { ConnectionError, type Connections } from "./issuers/connections.ts";
+import { ADAPTERS, CAPABILITIES } from "./issuers/registry.ts";
 import { emailCards } from "./oauth/access.ts";
 import { openapi } from "./openapi.ts";
 import { describeError, fullName, normalizeLabel, type CardService } from "./service.ts";
@@ -26,6 +28,7 @@ export interface V1Deps {
   origin: string;
   cors: Record<string, string>;
   merchants: Merchants;
+  connections: Connections | null;
 }
 
 type Who =
@@ -35,6 +38,7 @@ const ALL = new Set(Object.keys(SCOPES) as Scope[]);
 
 const STATUS: Record<string, number> = {
   unauthorized: 401,
+  credentials_rejected: 422, in_use: 409, not_configured: 503, disconnected: 409, not_supported: 409,
   not_verified: 422, needs_review: 409, bad_signature: 403,
   forbidden: 403, not_holder: 403, not_approver: 403, not_email_approver: 403, approver_cannot_sign: 403, insufficient_scope: 403,
   not_found: 404,
@@ -53,7 +57,7 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
   try {
     return await route();
   } catch (e) {
-    if (e instanceof ApiKeyError || e instanceof MerchantError) return fail(e.code, e.message);
+    if (e instanceof ApiKeyError || e instanceof MerchantError || e instanceof ConnectionError) return fail(e.code, e.message);
     if (e instanceof BodyError) return fail("bad_input", e.message);
     const err = describeError(e);
     return fail(err.code, err.message);
@@ -137,6 +141,29 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
       if (m && m[2] && !m[3] && method === "POST") return json(await d.merchants.addPayto(email, m[1], await body(req)));
       if (m && m[3] && method === "DELETE") return json(await d.merchants.removePayto(email, m[1], decodeURIComponent(m[3])));
       return fail("not_found", "no such route; see /v1/openapi.json");
+    }
+
+    // A company's issuer account. Credentials are a person's to set: a session only, never a key.
+    if (path === "/v1/issuers" && method === "GET") {
+      return json({
+        issuers: Object.values(ADAPTERS).map((a) => ({ id: a.id, name: a.name, fields: a.fields, environments: a.environments, capabilities: Object.fromEntries(a.environments.map((e) => [e, a.capabilities(e)])) })),
+        capabilities: CAPABILITIES,
+      });
+    }
+    if (path === "/v1/org/issuer") {
+      const org = who.email ? await d.store.orgOf(who.email) : null;
+      if (!org) return fail("forbidden", "only a company's operator manages its issuer connection");
+      if (!d.connections) return fail("not_configured", "issuer connections aren't configured on this deployment");
+      if (method === "GET") {
+        const c = await d.connections.get(org.slug);
+        return json({ org: org.slug, connection: c ? d.connections.view(c) : null, note: c ? undefined : "No issuer connected: the company's cards are issued on X Card's sandbox." });
+      }
+      if (who.via !== "session") return fail("forbidden", "issuer credentials are set from a signed-in session (the console or `xcard login`), never with an API key");
+      if (method === "PUT") return json({ org: org.slug, connection: await d.connections.connect(org.slug, who.email!, await body(req)) });
+      if (method === "DELETE") {
+        await d.connections.disconnect(org.slug);
+        return json({ org: org.slug, connection: null });
+      }
     }
 
     if (path === "/v1/cards" && method === "GET") return run("list_cards", {}, "cards:read");

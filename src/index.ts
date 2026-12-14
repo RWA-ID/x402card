@@ -41,6 +41,7 @@ import { b64, fromB64, tapSigner, type TapSigner } from "@xcard/core";
 import { verifyTap } from "@xcard/core";
 import { handleV1 } from "./v1.ts";
 import { MerchantError, Merchants, liveProbe } from "./merchants.ts";
+import { Connections } from "./issuers/connections.ts";
 import { AirwallexIssuer, CardService, DEMO_CARDS, DEMO_NAMESPACE, ORG_DEFAULT_CAPS, cardWord, describeError, fullName, labelOfKey, normalizeLabel } from "./service.ts";
 import { Store } from "./store.ts";
 import { advanceBatch, advanceRunning, batchFor, batchView, previewBatch, startBatch } from "./batch.ts";
@@ -62,6 +63,8 @@ export interface Env {
   ETH_RPC_URL?: string;
   /** Base RPC for merchant payout-wallet signatures from smart wallets; a public endpoint when unset. */
   BASE_RPC_URL?: string;
+  /** 64 hex chars: encrypts companies' issuer credentials (issuers/connections.ts). Unset = companies can't connect an issuer. */
+  CONNECTIONS_KEY?: string;
   /** Visa TAP signing key: an Ed25519 private JWK (scripts/tap-keygen.ts). */
   TAP_PRIVATE_KEY?: string;
   /** Local dev only (`wrangler dev --var ISSUER:fake`): in-memory issuer instead of Airwallex. */
@@ -103,7 +106,7 @@ function tap(env: Env): (() => Promise<TapSigner>) | undefined {
 
 export const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Protocol-Version, Signature-Input, Signature",
 };
 
@@ -137,6 +140,11 @@ export function merchants(env: Env, store: Store): Merchants {
   });
 }
 
+/** Companies' own issuer accounts, or null when this deployment has no CONNECTIONS_KEY. */
+export function connections(env: Env, store: Store): Connections | null {
+  return env.CONNECTIONS_KEY ? new Connections(store, env.KV, env.CONNECTIONS_KEY) : null;
+}
+
 export function service(env: Env, store: Store, origin?: string): CardService {
   const issuer =
     env.ISSUER === "fake"
@@ -146,7 +154,17 @@ export function service(env: Env, store: Store, origin?: string): CardService {
         );
   const eth = ethClient(env);
   const send = env.RESEND_API_KEY ? resendMailer(env.RESEND_API_KEY) : undefined;
+  const conns = connections(env, store);
   return new CardService(store, issuer, {
+    ...(conns ? {
+      issuers: {
+        forCard: (org, id) => conns.issuer(org, id),
+        async forNew(org) {
+          const c = await conns.get(org);
+          return c ? { issuer: await conns.issuer(org, c.id), connection: c.id } : null;
+        },
+      },
+    } : {}),
     ...(send ? {
       sendClaim: async (c) => {
         const r = c.records;
@@ -294,6 +312,7 @@ export default {
         origin: url.origin,
         cors: CORS,
         merchants: merchants(env, store),
+        connections: connections(env, store),
       });
     }
 

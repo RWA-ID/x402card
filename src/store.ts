@@ -61,6 +61,8 @@ export interface CardRef {
   /** The person it was issued to, by email. They get access by claiming it. */
   holder?: string;
   claimedAt?: number;
+  /** The company's issuer connection it was issued on (issuers/connections.ts); absent = X Card's own sandbox. */
+  connection?: string;
 }
 
 export interface BatchRow {
