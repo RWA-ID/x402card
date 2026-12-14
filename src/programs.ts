@@ -19,10 +19,11 @@
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { parseRecords, type TextRecords } from "@xcard/core";
 import type { AuthorizationControls } from "./airwallex/issuing.ts";
-import { PARENT, newToken, proofInstructions, proveDomain, registrableDomain, slugCandidates, type Probe } from "./merchants.ts";
+import { FAILS_TO_SUSPEND, PARENT, RECHECK_MS, newToken, proofInstructions, proveDomain, registrableDomain, slugCandidates, type Probe } from "./merchants.ts";
 import { ServiceError, type CardService, type ChargeResult, type Issuer } from "./service.ts";
 import type { Org, Store } from "./store.ts";
 import type { Priced } from "./x402.ts";
+import type { Mailer } from "./auth/mail.ts";
 
 export const TERMS = {
   3: { months: 3, amount: "1000000" },
@@ -94,6 +95,22 @@ export interface Program {
   wallets: string[];
   webhook?: { url: string; secret: string; lastStatus?: number; lastAt?: number };
   createdAt: number;
+  /** Daily domain recheck: suspended after FAILS_TO_SUSPEND misses in a row; a suspended program can't set up or renew cards. */
+  status?: "active" | "suspended";
+  lastCheckedAt?: number;
+  failures?: number;
+}
+
+/** A payment that settled but whose work failed: kv x402owed:<tx> until someone refunds it. */
+export interface Owed {
+  tx: string;
+  receipt: Record<string, unknown>;
+  payer?: string;
+  name: string;
+  why: string;
+  at: number;
+  alertedAt?: number;
+  resolved?: { at: number; note: string };
 }
 
 /** What a program card keeps beside its CardRef: kv pterm:<label>. */
@@ -126,6 +143,10 @@ export interface ProgramDeps {
   slugFree(slug: string, domain: string): Promise<boolean>;
   verifySignature(network: string, address: Address, message: string, signature: Hex): Promise<boolean>;
   mintAgentToken(label: string): Promise<string>;
+  /** Email for suspensions and refund alerts; none in local dev. */
+  mail?: Mailer;
+  /** Where refund alerts go. */
+  alertTo?: string;
   /** Sends one webhook; resolves to the HTTP status (0 = unreachable). */
   post?(url: string, body: string, headers: Record<string, string>): Promise<number>;
   now?: () => number;
@@ -176,6 +197,9 @@ export class Programs {
     const p: Program = existing
       ? { ...existing, email, token: c.token }
       : { slug, domain: c.domain, email, token: c.token, wallets: [], createdAt: this.now() };
+    p.status = "active";
+    p.failures = 0;
+    p.lastCheckedAt = this.now();
     if (existing && existing.email !== email) await this.unindex(existing.email, slug);
     await this.d.store.kvPut(`program:${slug}`, p);
     await this.d.store.kvPut(`pdomain:${c.domain}`, slug);
@@ -237,6 +261,7 @@ export class Programs {
     return {
       namespace: `${p.slug}.${PARENT}`,
       domain: p.domain,
+      status: p.status ?? "active",
       wallets: p.wallets,
       webhook: p.webhook ? { url: p.webhook.url, last_status: p.webhook.lastStatus ?? null } : null,
       terms: Object.fromEntries(Object.entries(TERMS).map(([k, t]) => [`${k}_months`, Number(t.amount) / 1e6])),
@@ -255,6 +280,7 @@ export class Programs {
     const program = await this.get(m[2]);
     if (!program) throw new ProgramError("not_found", `${m[2]}.${PARENT} isn't a card program; register it at POST /v1/programs/claims`);
     if (!program.wallets.length) throw new ProgramError("no_wallet", `${m[2]}.${PARENT} has no registered wallet yet`);
+    this.assertActive(program);
     if (await this.d.store.getCard(name)) throw new ProgramError("exists", `${name} already has a card; renew it instead`);
     const pol = (input.policy ?? {}) as Record<string, unknown>;
     const s = (v: unknown) => (v === undefined || v === null ? undefined : String(v));
@@ -302,6 +328,7 @@ export class Programs {
     if (!t) throw new ProgramError("not_found", `${name} isn't a program card (or its name was released)`);
     const program = await this.get(t.program);
     if (!program) throw new ProgramError("not_found", `${t.program}.${PARENT} isn't a card program`);
+    this.assertActive(program);
     return { name, term, t, program };
   }
 
@@ -378,10 +405,113 @@ export class Programs {
   }
   unlock(name: string) { return this.d.store.kvDelete(`plock:${name}`); }
 
-  /** A payment that settled but whose work failed: kept for a refund. */
+  /** A payment that settled but whose work failed: kept for a refund, and ops are emailed at once. */
   async owed(receipt: Record<string, unknown>, payer: string | undefined, name: string, why: string) {
     const tx = String(receipt.transaction ?? crypto.randomUUID());
-    await this.d.store.kvPut(`x402owed:${tx}`, { receipt, payer, name, why, at: this.now() });
+    const o: Owed = { tx, receipt, payer, name, why, at: this.now() };
+    await this.d.store.kvPut(`x402owed:${tx}`, o);
+    await this.alertOwed([o]);
+  }
+
+  async listOwed(all = false) {
+    const out: Owed[] = [];
+    for (const k of await this.d.store.kvKeys("x402owed:")) {
+      const o = await this.d.store.kvGet<Owed>(k);
+      if (o && (all || !o.resolved)) out.push(o);
+    }
+    return out.sort((a, b) => a.at - b.at);
+  }
+
+  async resolveOwed(tx: string, note: unknown) {
+    const o = await this.d.store.kvGet<Owed>(`x402owed:${tx}`);
+    if (!o) throw new ProgramError("not_found", "no such owed payment");
+    if (typeof note !== "string" || !note.trim()) throw new ProgramError("bad_input", "note: how it was settled, e.g. the refund tx");
+    o.resolved = { at: this.now(), note: note.trim().slice(0, 300) };
+    await this.d.store.kvPut(`x402owed:${tx}`, o);
+    return o;
+  }
+
+  /** Cron: every unresolved refund is re-sent to ops once a day until someone resolves it. */
+  async remindOwed() {
+    const due = (await this.listOwed()).filter((o) => !o.alertedAt || this.now() - o.alertedAt >= 86400_000);
+    if (due.length) await this.alertOwed(due);
+    return due.length;
+  }
+
+  private async alertOwed(list: Owed[]) {
+    if (!this.d.mail || !this.d.alertTo) return;
+    const lines = list.map((o) => `${o.name}: ${Number((o.receipt as { amount?: string }).amount ?? 0) / 1e6 || "?"} USDC from ${o.payer ?? "?"}, tx ${o.tx}, ${new Date(o.at).toISOString()} (${o.why})`);
+    const text = `X Card was paid over x402 but couldn't do the work. Refund these from the Safe, then mark each resolved (POST /api/x402/owed/<tx>/resolve {note}).\n\n${lines.join("\n")}\n\nhttps://basescan.org/tx/<tx> shows each payment.`;
+    const sent = await this.d.mail({
+      from: "X Card <hello@x-card.dev>",
+      to: this.d.alertTo,
+      subject: `Refund owed: ${list.length} x402 payment${list.length === 1 ? "" : "s"}`,
+      text,
+      html: `<pre style="font:13px ui-monospace,Menlo,monospace;white-space:pre-wrap">${text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</pre>`,
+    }).then(() => true, () => false);
+    if (!sent) return;
+    for (const o of list) await this.d.store.kvPut(`x402owed:${o.tx}`, { ...o, alertedAt: this.now() });
+  }
+
+  // ---------- domain recheck ----------
+
+  private assertActive(p: Program) {
+    if (p.status === "suspended") {
+      throw new ProgramError("suspended", `${p.slug}.${PARENT} is suspended: ${p.domain} no longer shows its proof (TXT _xcard.${p.domain} or /.well-known/xcard.json). Put it back and it comes back within a day; nothing was charged`);
+    }
+  }
+
+  /** Cron: a few programs a run, each at most daily. Existing cards keep working while suspended. */
+  async recheckDue(limit = 5) {
+    const due: Program[] = [];
+    for (const key of await this.d.store.kvKeys("program:")) {
+      const p = await this.d.store.kvGet<Program>(key);
+      if (p && this.now() - (p.lastCheckedAt ?? 0) >= RECHECK_MS) due.push(p);
+    }
+    due.sort((a, b) => (a.lastCheckedAt ?? 0) - (b.lastCheckedAt ?? 0));
+    const out = [];
+    for (const p of due.slice(0, limit)) out.push(await this.recheck(p));
+    return out;
+  }
+
+  async recheck(p: Program) {
+    const was = p.status ?? "active";
+    const ok = await proveDomain(this.d.probe, p.domain, p.token).catch(() => null);
+    p.lastCheckedAt = this.now();
+    p.failures = ok ? 0 : (p.failures ?? 0) + 1;
+    p.status = ok ? "active" : p.failures >= FAILS_TO_SUSPEND ? "suspended" : was;
+    await this.d.store.kvPut(`program:${p.slug}`, p);
+    if (p.status !== was) {
+      const type = p.status === "suspended" ? "program.suspended" : "program.restored";
+      await this.notify(p, type, `${p.slug}.${PARENT}`, { domain: p.domain });
+      const text = p.status === "suspended"
+        ? `${p.slug}.${PARENT} is suspended: ${p.domain} hasn't shown its X Card proof for ${p.failures} daily checks (TXT _xcard.${p.domain} "xcard-verify=${p.token}" or https://${p.domain}/.well-known/xcard.json). Your cards keep working, but new cards and renewals are refused until the proof is back; it is rechecked daily.`
+        : `${p.slug}.${PARENT} is active again: ${p.domain} shows its proof. New cards and renewals work again.`;
+      await this.d.mail?.({ from: "X Card <hello@x-card.dev>", to: p.email, subject: `${p.slug}.${PARENT} ${p.status === "suspended" ? "is suspended" : "is active again"}`, text, html: `<p>${text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</p>` }).catch(() => undefined);
+    }
+    return { slug: p.slug, status: p.status, failures: p.failures };
+  }
+
+  /** The program's cards with their terms, for its owner. */
+  async cards(email: string, slug: string) {
+    const p = await this.owned(email, slug);
+    const out = [];
+    for (const key of await this.d.store.kvKeys("pterm:")) {
+      const t = await this.d.store.kvGet<ProgramTerm>(key);
+      if (!t || t.program !== p.slug) continue;
+      const name = key.slice("pterm:".length);
+      const rec = await this.d.store.getRecords(name);
+      out.push({
+        name,
+        status: t.lapsedAt ? "lapsed" : rec?.["card.status"] ?? "unknown",
+        term_ends_at: new Date(t.endsAt).toISOString(),
+        ...(t.lapsedAt ? { held_until: new Date(t.lapsedAt + HOLD_MS).toISOString() } : {}),
+        ...(t.issuerRef ? { issuer_ref: t.issuerRef } : {}),
+        limit_tx: rec?.["card.limit.tx"] ?? null,
+        limit_monthly: rec?.["card.limit.monthly"] ?? null,
+      });
+    }
+    return out.sort((a, b) => a.term_ends_at.localeCompare(b.term_ends_at));
   }
 
   /** Public: a program's namespace, domain, paying wallets and prices. */

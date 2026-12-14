@@ -123,7 +123,7 @@
     $("[data-batch]").hidden = !me.org;
     if (me.org) initBatch();
     $("[data-keys]").hidden = !!me.admin;
-    if (!me.admin) initKeys();
+    if (!me.admin) { initKeys(); initPrograms(); }
     if (me.org) $("[data-pending-title]").textContent = "Waiting on approval";
     (configureIssue ??= initIssue())();
     load();
@@ -397,7 +397,7 @@
     const err = $("[data-keys-err]");
     // Fresh each sign-in: an operator also gets the CSV scope.
     scopesBox.querySelectorAll("label").forEach((n) => n.remove());
-    const offered = ["cards:read", "cards:write", ...(me.org ? ["batches:write"] : []), "payments:write"];
+    const offered = ["cards:read", "cards:write", ...(me.org ? ["batches:write"] : []), "payments:write", "programs:write"];
     for (const sc of offered) {
       const box = el("input", { type: "checkbox", value: sc });
       box.checked = sc === "cards:read" || sc === "cards:write";
@@ -451,6 +451,141 @@
     }
     box.append(el("div", { class: "batch-scroll" }, el("table", { class: "batch-table" },
       el("thead", {}, el("tr", {}, ...["Name", "Key", "Scopes", "Last used", ""].map((h) => el("th", { text: h })))), tbody)));
+  }
+
+  // ---------- card programs (issuers) ----------
+  let programsReady = false;
+  let programClaim = null;
+  function initPrograms() {
+    loadPrograms();
+    if (programsReady) return;
+    programsReady = true;
+    const err = $("[data-programs-err]");
+    $("[data-programs-claim]").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      err.textContent = "";
+      const btn = e.submitter || e.target.querySelector("button");
+      btn.disabled = true;
+      try {
+        programClaim = await api("/v1/programs/claims", { method: "POST", body: JSON.stringify({ domain: $("[data-programs-domain]").value.trim() }) });
+        $("[data-programs-proof-dns]").textContent = `DNS TXT  ${programClaim.dns.name}  "${programClaim.dns.value}"`;
+        $("[data-programs-proof-file]").textContent = `or ${programClaim.well_known.url}  ${JSON.stringify(programClaim.well_known.body)}`;
+        $("[data-programs-proof-note]").textContent = `Your namespace will be ${programClaim.namespaces[0]} (or ${programClaim.namespaces[1]} if that's taken). Publish one of these, then Verify. The claim lasts 7 days.`;
+        $("[data-programs-proof]").hidden = false;
+      } catch (x) { if (x.message !== "unauthorized") err.textContent = x.message; }
+      btn.disabled = false;
+    });
+    $("[data-programs-verify]").addEventListener("click", async (e) => {
+      if (!programClaim) return;
+      err.textContent = "";
+      e.target.disabled = true;
+      try {
+        await api(`/v1/programs/claims/${programClaim.claim_id}/verify`, { method: "POST" });
+        $("[data-programs-proof]").hidden = true;
+        $("[data-programs-domain]").value = "";
+        programClaim = null;
+        loadPrograms();
+      } catch (x) { if (x.message !== "unauthorized") err.textContent = x.message; }
+      e.target.disabled = false;
+    });
+    $("[data-programs-secret-copy]").addEventListener("click", async (e) => {
+      try { await navigator.clipboard.writeText($("[data-programs-secret-value]").textContent); e.target.textContent = "copied"; } catch { e.target.textContent = "copy failed"; }
+    });
+  }
+
+  async function loadPrograms() {
+    const box = $("[data-programs-list]");
+    const err = $("[data-programs-err]");
+    let programs;
+    try { ({ programs } = await api("/v1/programs")); } catch (x) { if (x.message !== "unauthorized") err.textContent = "Couldn't load programs: " + x.message; return; }
+    $("[data-programs-count]").textContent = programs.length ? `${programs.length} program${programs.length === 1 ? "" : "s"}` : "";
+    box.textContent = "";
+    if (!programs.length) { box.append(el("div", { class: "empty", text: "No programs yet. Register your domain above." })); return; }
+    for (const p of programs) box.append(await programItem(p));
+  }
+
+  async function programItem(p) {
+    const slug = p.namespace.split(".")[0];
+    const err = $("[data-programs-err]");
+    const wrap = el("div", { class: "program" });
+    wrap.append(el("h3", { class: "fleet-group" }, el("span", { class: "mono", text: p.namespace }), " ", pill(p.status === "suspended" ? "frozen" : "active"), el("span", { class: "program-domain", text: " · " + p.domain })));
+    if (p.status === "suspended") wrap.append(el("p", { class: "claim-err", text: `Suspended: ${p.domain} no longer shows its proof. Your cards keep working; new cards and renewals are refused until it's back (checked daily).` }));
+
+    // Paying wallets.
+    const wl = el("ul", { class: "program-wallets" });
+    for (const w of p.wallets) {
+      wl.append(el("li", {}, el("span", { class: "mono", text: w }), " ", el("button", { class: "btn-xs", type: "button", text: "Remove", onclick: async (e) => {
+        if (e.target.dataset.armed !== "1") { e.target.dataset.armed = "1"; e.target.textContent = "Confirm remove"; return; }
+        e.target.disabled = true;
+        try { await api(`/v1/programs/${slug}/wallets/${w}`, { method: "DELETE" }); loadPrograms(); } catch (x) { err.textContent = x.message; e.target.disabled = false; }
+      } })));
+    }
+    if (!p.wallets.length) wl.append(el("li", { class: "empty", text: "No paying wallet yet: add the Base wallet you'll pay for cards from." }));
+    const addr = el("input", { placeholder: "0x… paying wallet on Base", maxlength: "42", autocomplete: "off", spellcheck: "false" });
+    const sig = el("input", { placeholder: "0x… signature (or sign with your browser wallet)", autocomplete: "off", spellcheck: "false" });
+    const msgBox = el("code", { class: "program-msg" });
+    const showMsg = async () => {
+      msgBox.textContent = "";
+      if (!/^0x[0-9a-fA-F]{40}$/.test(addr.value.trim())) return null;
+      const { message } = await api(`/v1/programs/${slug}/wallet-message?address=${addr.value.trim()}`);
+      msgBox.textContent = message;
+      return message;
+    };
+    addr.addEventListener("change", () => showMsg().catch(() => undefined));
+    const signBtn = el("button", { class: "btn-xs", type: "button", text: "Sign with wallet", onclick: async () => {
+      err.textContent = "";
+      try {
+        if (!window.ethereum) throw new Error("No browser wallet found: sign the message elsewhere and paste the signature.");
+        const [acct] = await window.ethereum.request({ method: "eth_requestAccounts" });
+        addr.value = acct;
+        const message = await showMsg();
+        sig.value = await window.ethereum.request({ method: "personal_sign", params: [message, acct] });
+      } catch (x) { err.textContent = x.message || String(x); }
+    } });
+    const addBtn = el("button", { class: "btn-sm", type: "button", text: "Add wallet", onclick: async (e) => {
+      err.textContent = "";
+      e.target.disabled = true;
+      try { await api(`/v1/programs/${slug}/wallets`, { method: "POST", body: JSON.stringify({ address: addr.value.trim(), signature: sig.value.trim() }) }); loadPrograms(); }
+      catch (x) { if (x.message !== "unauthorized") err.textContent = x.message; e.target.disabled = false; }
+    } });
+    wrap.append(el("div", { class: "ix-label", text: "PAYING WALLETS" }), wl,
+      el("div", { class: "program-add" }, addr, sig, signBtn, addBtn), msgBox);
+
+    // Webhook.
+    const hook = el("input", { placeholder: "https://you.example/xcard-webhook", value: p.webhook?.url ?? "", autocomplete: "off", spellcheck: "false" });
+    const hookBtn = el("button", { class: "btn-xs", type: "button", text: p.webhook ? "Replace" : "Set", onclick: async (e) => {
+      err.textContent = "";
+      e.target.disabled = true;
+      try {
+        const r = await api(`/v1/programs/${slug}/webhook`, { method: "PUT", body: JSON.stringify({ url: hook.value.trim() }) });
+        $("[data-programs-secret-value]").textContent = r.webhook_secret;
+        $("[data-programs-secret]").hidden = false;
+        loadPrograms();
+      } catch (x) { if (x.message !== "unauthorized") err.textContent = x.message; e.target.disabled = false; }
+    } });
+    wrap.append(el("div", { class: "ix-label", text: "WEBHOOK" + (p.webhook?.last_status != null ? ` · LAST ${p.webhook.last_status || "UNREACHABLE"}` : "") }), el("div", { class: "program-add" }, hook, hookBtn));
+
+    // Cards and their terms.
+    let cards = [];
+    try { ({ cards } = await api(`/v1/programs/${slug}/cards`)); } catch { /* shown as none */ }
+    wrap.append(el("div", { class: "ix-label", text: `CARDS · ${cards.length}` }));
+    if (!cards.length) {
+      wrap.append(el("div", { class: "empty", text: "No cards yet. Pay for one with POST /v1/x402/cards {name, term, policy} from a paying wallet." }));
+    } else {
+      const tbody = el("tbody");
+      for (const c of cards) {
+        const days = Math.ceil((Date.parse(c.term_ends_at) - Date.now()) / 86400000);
+        tbody.append(el("tr", {},
+          el("td", { class: "mono", text: c.name }),
+          el("td", {}, pill(c.status === "lapsed" ? "frozen" : c.status)),
+          el("td", { text: `${c.term_ends_at.slice(0, 10)}${c.status === "lapsed" ? ` · held until ${c.held_until.slice(0, 10)}` : days >= 0 ? ` · ${days}d left` : " · ended"}` }),
+          el("td", { text: `$${c.limit_tx ?? "?"} / $${c.limit_monthly ?? "?"} mo` }),
+          el("td", { class: "mono", text: c.issuer_ref ?? "" })));
+      }
+      wrap.append(el("div", { class: "batch-scroll" }, el("table", { class: "batch-table" },
+        el("thead", {}, el("tr", {}, ...["Card", "Status", "Term ends", "Limits", "Your ref"].map((h) => el("th", { text: h })))), tbody)));
+    }
+    return wrap;
   }
 
   function renderFleet(cards) {

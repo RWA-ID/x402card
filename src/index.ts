@@ -14,6 +14,7 @@
 //   /api/merchants/:slug/level  POST {level: domain|business}: a person reviewed the business behind a self-serve merchant name (admin token)
 //   /api/merchants         POST give a merchant <slug>.xcard.eth listing its origins {slug, name, origins[]} (admin token)
 //   /api/requests          GET access requests from the site (admin token)
+//   /api/x402/owed         GET x402 payments owed a refund (?all=1 incl. resolved); POST /api/x402/owed/:tx/resolve {note} (admin token)
 //   /api/cards/:name/unfreeze   human-only unfreeze
 //   /api/cards/:name/simulate   sandbox: a merchant charges the card directly, skipping the pre-check (admin token)
 //   /api/cards/:name/check      run the anomaly rules now instead of waiting for cron (admin token)
@@ -30,7 +31,7 @@ import { base, mainnet } from "viem/chains";
 import { verifyPayee, viemReader } from "@x402identity/payee";
 import { AirwallexClient, KvTokenStore } from "./airwallex/client.ts";
 import { AuthError, EmailAuth } from "./auth/email.ts";
-import { FROM_APPROVALS, FROM_HELLO, accessRequestEmail, approvalEmail, claimEmail, resendMailer, type Mailer } from "./auth/mail.ts";
+import { FROM_APPROVALS, FROM_HELLO, REQUESTS_INBOX, accessRequestEmail, approvalEmail, claimEmail, resendMailer, type Mailer } from "./auth/mail.ts";
 import { RESERVED_KEYS, RESERVED_LABELS, gatewayResponse } from "./ens/gateway.ts";
 import { McpServer, authenticate, issueAccountWithToken, issueWithToken, mintAgentToken } from "./mcp.ts";
 import { ensApproverAuth } from "./policy/approver.ts";
@@ -43,7 +44,7 @@ import { handleV1 } from "./v1.ts";
 import { MerchantError, Merchants, liveProbe } from "./merchants.ts";
 import { Connections } from "./issuers/connections.ts";
 import { x402Config } from "./x402.ts";
-import { AttachedIssuer, Programs } from "./programs.ts";
+import { AttachedIssuer, ProgramError, Programs } from "./programs.ts";
 import { AirwallexIssuer, CardService, DEMO_CARDS, DEMO_NAMESPACE, ORG_DEFAULT_CAPS, ServiceError, cardWord, describeError, fullName, labelOfKey, normalizeLabel } from "./service.ts";
 import { Store } from "./store.ts";
 import { advanceBatch, advanceRunning, batchFor, batchView, previewBatch, startBatch } from "./batch.ts";
@@ -86,6 +87,8 @@ export interface Env {
   DEMO_MERCHANT_ORIGINS?: string;
   /** Resend, for sign-in codes and approval emails from x-card.dev. Without it (local dev only) codes come back in the response. */
   RESEND_API_KEY?: string;
+  /** Where refund alerts go; hello@x-card.dev if unset. */
+  ALERT_EMAIL?: string;
 }
 
 /** The mailer, or undefined in local dev; a deployed Worker without a key refuses to sign anyone in. */
@@ -172,6 +175,8 @@ export function programs(env: Env, store: Store, svc: () => CardService): Progra
     },
     verifySignature: (network, address, message, signature) => merchantsVerify(env)(network, address, message, signature),
     mintAgentToken: (label) => mintAgentToken(store, label),
+    ...(env.RESEND_API_KEY ? { mail: resendMailer(env.RESEND_API_KEY) } : {}),
+    alertTo: env.ALERT_EMAIL ?? REQUESTS_INBOX,
   });
 }
 
@@ -489,6 +494,20 @@ export default {
           return json({ org }, 201);
         }
         if (path === "/api/requests" && req.method === "GET") return json({ requests: await store.listRequests() });
+        // x402 payments that settled but whose work failed: refund from the Safe, then resolve.
+        if (path === "/api/x402/owed" && req.method === "GET") {
+          return json({ owed: await programs(env, store, () => svc).listOwed(new URL(req.url).searchParams.get("all") === "1") });
+        }
+        const owedTx = path.match(/^\/api\/x402\/owed\/([^/]+)\/resolve$/);
+        if (owedTx && req.method === "POST") {
+          const b = (await req.json().catch(() => ({}))) as { note?: unknown };
+          try {
+            return json(await programs(env, store, () => svc).resolveOwed(decodeURIComponent(owedTx[1]), b.note));
+          } catch (e) {
+            if (e instanceof ProgramError) return json({ error: { code: e.code, message: e.message } }, e.code === "not_found" ? 404 : 400);
+            throw e;
+          }
+        }
         const lvl = path.match(/^\/api\/merchants\/([a-z0-9-]+)\/level$/);
         if (lvl && req.method === "POST") {
           const b = (await req.json().catch(() => ({}))) as { level?: unknown };
@@ -546,7 +565,11 @@ export default {
     // A few merchant names a minute, each at most daily: a lapsed domain loses its listing.
     ctx.waitUntil(merchants(env, store).recheckDue().catch(() => undefined));
     // Card program terms: reminders, term-end freezes, lapses and releases.
-    ctx.waitUntil(programs(env, store, () => svc).sweep().catch(() => undefined));
+    // Card programs: terms (reminders, freezes, lapses, releases), daily domain rechecks, unresolved refunds.
+    const progs = programs(env, store, () => svc);
+    ctx.waitUntil(progs.sweep().catch(() => undefined));
+    ctx.waitUntil(progs.recheckDue().catch(() => undefined));
+    ctx.waitUntil(progs.remindOwed().catch(() => undefined));
   },
 } satisfies ExportedHandler<Env>;
 

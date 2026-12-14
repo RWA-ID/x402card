@@ -182,6 +182,7 @@ export function openapi(origin: string) {
       "/v1/programs/{slug}/wallets/{address}": {
         delete: op("Remove a paying wallet", "programs:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }, { name: "address", in: "path", required: true, schema: { type: "string" } }] }),
       },
+      "/v1/programs/{slug}/cards": { get: op("Your program's cards with their terms (owner)", "programs:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }] }) },
       "/v1/programs/{slug}/webhook": {
         put: op("Set the webhook for card events (signed X-XCard-Signature: t=…,v1=HMAC-SHA256(secret, \"t.body\")); the secret is returned once", "programs:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }], requestBody: jsonBody({ type: "object", required: ["url"], properties: { url: { type: "string" } } }) }),
       },

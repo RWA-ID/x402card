@@ -278,6 +278,30 @@
     </div>
   </section>
 
+  <section class="block" data-app data-programs hidden>
+    <div class="block-head"><h2>Card programs</h2><span class="count" data-programs-count></span></div>
+    <div class="batch">
+      <p class="batch-help">For card issuers: give every card you issue an X Card name (<span class="mono">&lt;card&gt;.&lt;you&gt;.xcard.eth</span>), a public policy, approvals and a kill switch, paid per card over x402 in USDC on Base: <b>$1.00</b> for 3 months, <b>$1.75</b> for 6, <b>$3.00</b> for 12. Register your domain here (free), add the wallets you pay from, then call <span class="mono">POST /v1/x402/cards</span>. <a href="https://github.com/RWA-ID/x402card#card-programs-x-card-names-for-an-issuers-cards-paid-per-term" target="_blank" rel="noopener">How it works</a></p>
+      <form class="keys-form" data-programs-claim>
+        <label class="keys-name"><span class="ix-label">YOUR DOMAIN</span><input data-programs-domain maxlength="253" placeholder="acme.com" autocomplete="off" spellcheck="false"></label>
+        <div><button class="btn-sm" type="submit">Register</button></div>
+      </form>
+      <div class="ix-token" data-programs-proof hidden>
+        <div class="ix-token-h"><span>PROVE THE DOMAIN · ONE OF THESE</span><button type="button" data-programs-verify>Verify</button></div>
+        <code data-programs-proof-dns></code>
+        <code data-programs-proof-file></code>
+        <div class="ix-token-n" data-programs-proof-note></div>
+      </div>
+      <p class="claim-err" data-programs-err role="alert"></p>
+      <div class="ix-token" data-programs-secret hidden>
+        <div class="ix-token-h"><span>WEBHOOK SECRET · SHOWN ONCE</span><button type="button" data-programs-secret-copy>copy</button></div>
+        <code data-programs-secret-value></code>
+        <div class="ix-token-n">Check each webhook: <span class="mono">X-XCard-Signature: t=&lt;unix&gt;,v1=HMAC-SHA256(secret, "&lt;t&gt;.&lt;body&gt;")</span>.</div>
+      </div>
+      <div data-programs-list></div>
+    </div>
+  </section>
+
   <section class="block" data-app hidden>
     <div class="block-head"><h2>History</h2><span class="count" data-history-count></span></div>
     <div data-history></div>
