@@ -149,6 +149,9 @@ export function merchants(env: Env, store: Store): Merchants {
 }
 
 /** Companies' own issuer accounts, or null when this deployment has no CONNECTIONS_KEY. */
+/** site/www/brand/favicon.svg */
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0A0B0D"></rect><g transform="translate(3 3) scale(0.5417)"><circle cx="14" cy="14" r="6" fill="#ECEEF1"></circle><circle cx="34" cy="14" r="6" fill="#ECEEF1"></circle><circle cx="14" cy="34" r="6" fill="#ECEEF1"></circle><path d="M29 29l10 10M39 29l-10 10" stroke="#4A90FF" stroke-width="4.5" stroke-linecap="round"></path></g></svg>`;
+
 export function connections(env: Env, store: Store): Connections | null {
   return env.CONNECTIONS_KEY ? new Connections(store, env.KV, env.CONNECTIONS_KEY) : null;
 }
@@ -231,6 +234,10 @@ export default {
       });
     }
 
+    // The brand icon, so x402 catalogs (x402scan, Bazaar) can show it for this origin.
+    if ((path === "/favicon.svg" || path === "/favicon.ico") && (req.method === "GET" || req.method === "HEAD")) {
+      return new Response(req.method === "HEAD" ? null : FAVICON_SVG, { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } });
+    }
     if ((path === "/keys" || path.startsWith("/keys/")) && req.method === "GET") {
       const signer = await tap(env)?.();
       if (!signer) return json({ error: "TAP is not configured" }, 404);
