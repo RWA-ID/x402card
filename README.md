@@ -695,9 +695,9 @@ Three checks are sold per call over [x402](https://github.com/x402-foundation/x4
 
 | Endpoint | Price | Answers |
 |---|---|---|
-| `POST /v1/x402/payee-check` `{name, origin, network?, pay_to?}` | $0.002 | Does this checkout origin (and payout address) belong to the ENS-named merchant? |
-| `POST /v1/x402/tap-verify` `{url, method?, headers}` | $0.001 | Is this agent request's Visa TAP signature valid, fresh and not replayed? |
-| `POST /v1/x402/policy-check` `{name, amount, currency, mcc}` | $0.001 | Would this payment pass the card's public policy? |
+| `POST /v1/x402/payee-check` `{name, origin, network?, pay_to?}` | $0.01 | Does this checkout origin (and payout address) belong to the ENS-named merchant? |
+| `POST /v1/x402/tap-verify` `{url, method?, headers}` | $0.005 | Is this agent request's Visa TAP signature valid, fresh and not replayed? |
+| `POST /v1/x402/policy-check` `{name, amount, currency, mcc}` | $0.005 | Would this payment pass the card's public policy? |
 
 A call without payment gets `402` with the terms in `PAYMENT-REQUIRED` (x402 v2; `X-PAYMENT` from v1 clients is accepted too). X Card checks the input first, so a bad request is a free `400`; then it has the facilitator verify the payment, does the check, settles, and returns the receipt in `PAYMENT-RESPONSE`. If the check fails or the settlement fails, nothing is charged and no result is returned.
 

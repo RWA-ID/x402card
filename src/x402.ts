@@ -31,9 +31,9 @@ export interface Priced {
 
 /** What each paid endpoint costs. Small on purpose: these are per-check fees. */
 export const PRICES: Record<string, Priced> = {
-  "payee-check": { amount: "2000", description: "Check that a checkout origin and payout address belong to an ENS-named merchant (x402 payee-name)" },
-  "tap-verify": { amount: "1000", description: "Verify a Visa Trusted Agent Protocol signature on an agent's request, with replay protection" },
-  "policy-check": { amount: "1000", description: "Would this payment pass an X Card card's public policy?" },
+  "payee-check": { amount: "10000", description: "Check that a checkout origin and payout address belong to an ENS-named merchant (x402 payee-name)" },
+  "tap-verify": { amount: "5000", description: "Verify a Visa Trusted Agent Protocol signature on an agent's request, with replay protection" },
+  "policy-check": { amount: "5000", description: "Would this payment pass an X Card card's public policy?" },
 };
 
 export function x402Config(env: { X402_PAY_TO?: string; X402_FACILITATOR_URL?: string; X402_FACILITATOR_AUTH?: string; X402_CDP_KEY_ID?: string; CDP_API_KEY_SECRET?: string }): X402Config | null {

@@ -45,14 +45,14 @@ test("x402: prices are public; unpaid gets 402 with USDC-on-Base terms to the Sa
   const list = await worker.fetch(new Request("https://w/v1/x402"), env);
   const l = (await list.json()) as any;
   assert.equal(l.enabled, true);
-  assert.equal(l.endpoints["POST /v1/x402/policy-check"].usdc, 0.001);
+  assert.equal(l.endpoints["POST /v1/x402/policy-check"].usdc, 0.005);
 
   const r = await call("/v1/x402/policy-check", { name: "pc.xcard.eth", amount: 10, currency: "USD", mcc: "5734" });
   assert.equal(r.status, 402);
   const pr = JSON.parse(atob(r.headers.get("PAYMENT-REQUIRED")!));
   assert.equal(pr.x402Version, 2);
   assert.deepEqual(pr.accepts[0], {
-    scheme: "exact", network: "eip155:8453", amount: "1000", asset: USDC_BASE, payTo: SAFE, maxTimeoutSeconds: 120, extra: { name: "USD Coin", version: "2" },
+    scheme: "exact", network: "eip155:8453", amount: "5000", asset: USDC_BASE, payTo: SAFE, maxTimeoutSeconds: 120, extra: { name: "USD Coin", version: "2" },
   });
   assert.equal(calls.length, 0);
 });
