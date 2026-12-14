@@ -96,6 +96,13 @@ export function openapi(origin: string) {
           requestBody: jsonBody({ type: "object", properties: { name: { type: "string" }, scopes: { type: "array", items: { type: "string", enum: Object.keys(SCOPES) } } } }, false),
         }),
       },
+      "/v1/billing": { get: op("This account's plan, card limit and the plans on offer (session only)", null) },
+      "/v1/billing/checkout": {
+        post: op("A Stripe Checkout URL to start the Team or Business plan (session only)", null, {
+          requestBody: jsonBody({ type: "object", required: ["plan"], properties: { plan: { type: "string", enum: ["team", "business"] } } }),
+        }),
+      },
+      "/v1/billing/portal": { post: op("A Stripe Customer Portal URL: change plan, update the card, invoices, cancel (session only)", null) },
       "/v1/keys/{id}": { delete: op("Revoke an API key (session only)", null, { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
       "/v1/cards": {
         get: op("List the cards this token reaches", "cards:read"),

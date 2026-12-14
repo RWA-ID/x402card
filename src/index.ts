@@ -41,6 +41,7 @@ import { ensPayeeChecker } from "./policy/payee.ts";
 import { b64, fromB64, tapSigner, type TapSigner } from "@xcard/core";
 import { verifyTap } from "@xcard/core";
 import { handleV1 } from "./v1.ts";
+import { Billing, stripeApi } from "./billing.ts";
 import { MerchantError, Merchants, liveProbe } from "./merchants.ts";
 import { Connections } from "./issuers/connections.ts";
 import { x402Config } from "./x402.ts";
@@ -89,6 +90,15 @@ export interface Env {
   RESEND_API_KEY?: string;
   /** Where refund alerts go; hello@x-card.dev if unset. */
   ALERT_EMAIL?: string;
+  /** Stripe Billing (billing.ts). Secrets: STRIPE_SECRET_KEY (a restricted key), STRIPE_WEBHOOK_SECRET. Without the key, billing is off. */
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  /** From scripts/stripe-setup.ts. */
+  STRIPE_PRICE_TEAM?: string;
+  STRIPE_PRICE_BUSINESS?: string;
+  STRIPE_PORTAL_CONFIG?: string;
+  /** Where Checkout and the portal return to. Default https://x-card.dev. */
+  SITE_URL?: string;
 }
 
 /** The mailer, or undefined in local dev; a deployed Worker without a key refuses to sign anyone in. */
@@ -180,6 +190,21 @@ export function programs(env: Env, store: Store, svc: () => CardService): Progra
   });
 }
 
+/** Subscriptions (billing.ts); off (null) without STRIPE_SECRET_KEY and both prices. */
+export function billing(env: Env, store: Store): Billing | null {
+  if (!env.STRIPE_SECRET_KEY || !env.STRIPE_PRICE_TEAM || !env.STRIPE_PRICE_BUSINESS) return null;
+  return new Billing({
+    store,
+    stripe: stripeApi(env.STRIPE_SECRET_KEY),
+    webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+    prices: { team: env.STRIPE_PRICE_TEAM, business: env.STRIPE_PRICE_BUSINESS },
+    portalConfig: env.STRIPE_PORTAL_CONFIG,
+    siteUrl: env.SITE_URL ?? "https://x-card.dev",
+    ...(env.RESEND_API_KEY ? { mail: resendMailer(env.RESEND_API_KEY) } : {}),
+    alertTo: env.ALERT_EMAIL ?? REQUESTS_INBOX,
+  });
+}
+
 /** Companies' own issuer accounts, or null when this deployment has no CONNECTIONS_KEY. */
 /** site/www/brand/favicon.svg */
 const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0A0B0D"></rect><g transform="translate(3 3) scale(0.5417)"><circle cx="14" cy="14" r="6" fill="#ECEEF1"></circle><circle cx="34" cy="14" r="6" fill="#ECEEF1"></circle><circle cx="14" cy="34" r="6" fill="#ECEEF1"></circle><path d="M29 29l10 10M39 29l-10 10" stroke="#4A90FF" stroke-width="4.5" stroke-linecap="round"></path></g></svg>`;
@@ -198,6 +223,7 @@ export function service(env: Env, store: Store, origin?: string): CardService {
   const eth = ethClient(env);
   const send = env.RESEND_API_KEY ? resendMailer(env.RESEND_API_KEY) : undefined;
   const conns = connections(env, store);
+  const bill = billing(env, store);
   let svc: CardService;
   const progs = programs(env, store, () => svc);
   svc = new CardService(store, issuer, {
@@ -240,6 +266,7 @@ export function service(env: Env, store: Store, origin?: string): CardService {
         }) });
       },
     } : {}),
+    ...(bill ? { cardLimit: (account, floor) => bill.cardLimit(account, floor) } : {}),
     approvalSecret: env.APPROVAL_SECRET,
     cardholderEmail: env.CARDHOLDER_EMAIL ?? "agents@x402card.dev",
     approvalUrl: env.APPROVAL_URL,
@@ -358,6 +385,20 @@ export default {
       }
     }
 
+    // Stripe Billing events (billing.ts): signed, so no other auth.
+    if (path === "/stripe/webhook" && req.method === "POST") {
+      const b = billing(env, store);
+      if (!b) return json({ error: "billing isn't set up" }, 503);
+      try {
+        const r = await b.webhook(await req.text(), req.headers.get("Stripe-Signature"));
+        return json(r.body, r.status);
+      } catch (e) {
+        // 500: Stripe retries later (e.g. the event came before our own save finished).
+        console.error("stripe webhook", e instanceof Error ? e.message : e);
+        return json({ error: e instanceof Error ? e.message : "failed" }, 500);
+      }
+    }
+
     if (path === "/v1" || path.startsWith("/v1/") || path === "/openapi.json") {
       return handleV1(req, path, {
         store,
@@ -368,6 +409,7 @@ export default {
         cors: CORS,
         merchants: merchants(env, store),
         programs: programs(env, store, () => service(env, store, url.origin)),
+        billing: billing(env, store),
         connections: connections(env, store),
         x402: x402Config(env),
         async payeeCheck(name, origin, network, payTo) {
@@ -663,7 +705,10 @@ async function accountApi(req: Request, path: string, env: Env, store: Store, em
   try {
     if (path === "/api/me" && req.method === "GET") {
       const org = await store.orgOf(email);
-      return json(org ? { email, caps: org.caps, org: { slug: org.slug, name: org.name, operators: org.operators } } : { email, caps: DEMO_CARDS });
+      // caps.cards / caps.perAccount carry the plan's card limit (billing.ts).
+      return json(org
+        ? { email, caps: { ...org.caps, cards: await svc.orgCardLimit(org) }, org: { slug: org.slug, name: org.name, operators: org.operators } }
+        : { email, caps: { ...DEMO_CARDS, perAccount: await svc.accountCardLimit(email) } });
     }
     const n = path.match(/^\/api\/names\/([^/]+)$/);
     if (n && req.method === "GET") {
@@ -709,7 +754,7 @@ async function accountApi(req: Request, path: string, env: Env, store: Store, em
       const bm = path.match(/^\/api\/batches\/([0-9a-f-]{36})(\/start)?$/);
       if (!bm) return json({ error: "not found" }, 404);
       let batch = await batchFor(store, bm[1], org);
-      if (bm[2] && req.method === "POST") batch = await startBatch(store, batch, org);
+      if (bm[2] && req.method === "POST") batch = await startBatch(store, batch, org, await svc.orgCardLimit(org));
       return json(batchView(await advanceBatch(svc, store, batch)));
     }
     const resend = path.match(/^\/api\/cards\/([a-z0-9.-]+)\/claim$/);

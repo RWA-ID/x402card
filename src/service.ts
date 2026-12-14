@@ -234,6 +234,11 @@ export interface ServiceOptions {
     forCard(org: string, connection: string): Promise<Issuer>;
     forNew(org: string): Promise<{ issuer: Issuer; connection: string } | null>;
   };
+  /**
+   * How many cards an account may have (billing.ts: the plan's limit, with an org's
+   * caps as a floor). Without it: DEMO_CARDS.perAccount for a person, the org's caps for a company.
+   */
+  cardLimit?: (account: { kind: "org"; slug: string; name?: string } | { kind: "user"; email: string }, floor: number) => Promise<number>;
   approvalSecret: string;
   cardholderEmail: string; // base address; +<label>-<ts> is appended
   /** Approval page link; "{id}" is replaced with the approval id. */
@@ -332,19 +337,37 @@ export class CardService {
    */
   async issueAccountCard(email: string, name: string, records: TextRecords): Promise<CardView> {
     const me = email.toLowerCase();
-    const refs = await Promise.all((await this.store.accountIndex(me)).map((l) => this.store.getCard(l)));
-    if (refs.filter((r) => r?.issuedBy === me).length >= DEMO_CARDS.perAccount) {
-      throw new ServiceError("limit_reached", `a demo account can issue ${DEMO_CARDS.perAccount} cards`);
+    const limit = await this.accountCardLimit(me);
+    if ((await this.accountIssuedCount(me)) >= limit) {
+      throw new ServiceError("limit_reached", `your plan allows ${limit} card${limit === 1 ? "" : "s"}: upgrade in the console's Billing section`);
     }
     return this.issueCapped(me, name, records, DEMO_CARDS, "demo");
+  }
+
+  /** Cards a person issued from their own account (not a company's). */
+  async accountIssuedCount(email: string): Promise<number> {
+    const me = email.toLowerCase();
+    const refs = await Promise.all((await this.store.accountIndex(me)).map((l) => this.store.getCard(l)));
+    return refs.filter((r) => r?.issuedBy === me).length;
+  }
+
+  /** How many cards a person (no company) may hold. */
+  accountCardLimit(email: string): Promise<number> {
+    return this.opts.cardLimit ? this.opts.cardLimit({ kind: "user", email: email.toLowerCase() }, 0) : Promise.resolve(DEMO_CARDS.perAccount);
+  }
+
+  /** How many cards a company may hold: its plan, never below the caps X Card set for it. */
+  orgCardLimit(org: Org): Promise<number> {
+    return this.opts.cardLimit ? this.opts.cardLimit({ kind: "org", slug: org.slug, name: org.name }, org.caps.cards) : Promise.resolve(org.caps.cards);
   }
 
   /** An org's operator issues a card for the company, within the org's caps. */
   async issueOrgCard(email: string, org: Org, name: string, records: TextRecords, holderEmail?: string): Promise<CardView> {
     const holder = holderEmail?.trim().toLowerCase();
     if (holder && !isEmail(holder)) throw new ServiceError("bad_holder", "the holder is an email address");
-    if ((await this.store.orgIndex(org.slug)).length >= org.caps.cards) {
-      throw new ServiceError("limit_reached", `${org.name} can issue ${org.caps.cards} cards`);
+    const limit = await this.orgCardLimit(org);
+    if ((await this.store.orgIndex(org.slug)).length >= limit) {
+      throw new ServiceError("limit_reached", `${org.name}'s plan allows ${limit} cards: upgrade in the console's Billing section, or write to hello@x-card.dev for more than 750`);
     }
     const card = await this.issueCapped(email.toLowerCase(), name, records, org.caps, "org", org.slug, holder);
     return holder ? { ...card, holder, claimed: false, claim_sent: await this.sendClaim(normalizeLabel(card.name), org) } : card;

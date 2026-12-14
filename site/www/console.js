@@ -125,7 +125,8 @@
     $("[data-batch]").hidden = !me.org;
     if (me.org) initBatch();
     $("[data-keys]").hidden = !!me.admin;
-    if (!me.admin) { initKeys(); initPrograms(); }
+    $("[data-billing]").hidden = true;
+    if (!me.admin) { initKeys(); initPrograms(); loadBilling(); }
     if (me.org) $("[data-pending-title]").textContent = "Waiting on approval";
     (configureIssue ??= initIssue())();
     load();
@@ -453,6 +454,62 @@
     }
     box.append(el("div", { class: "batch-scroll" }, el("table", { class: "batch-table" },
       el("thead", {}, el("tr", {}, ...["Name", "Key", "Scopes", "Last used", ""].map((h) => el("th", { text: h })))), tbody)));
+  }
+
+  // ---------- plan (/v1/billing, Stripe) ----------
+  const PLAN_NAME = { free: "Free", team: "Team", business: "Business", enterprise: "Enterprise" };
+  async function loadBilling() {
+    const err = $("[data-billing-err]");
+    err.textContent = "";
+    let b;
+    // Off on this deployment (no Stripe): the section stays hidden and limits are as before.
+    try { b = await api("/v1/billing"); } catch { return; }
+    $("[data-billing]").hidden = false;
+    const forCompany = b.account.kind === "company";
+    $("[data-billing-count]").textContent = `${b.cards.used} of ${b.cards.limit} cards`;
+    $("[data-billing-help]").textContent = forCompany
+      ? `${b.account.name || b.account.slug} is on ${PLAN_NAME[b.plan]}: up to ${b.cards.limit} active cards. One plan covers every operator; any operator can change it.`
+      : `You're on ${PLAN_NAME[b.plan]}: up to ${b.cards.limit} active card${b.cards.limit === 1 ? "" : "s"} for your own account.`;
+
+    const note = $("[data-billing-note]");
+    const until = b.period_end ? new Date(b.period_end).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+    const returned = new URLSearchParams(location.search).get("billing") === "done";
+    const msg =
+      b.status === "past_due" ? "Your last payment didn't go through. Stripe will retry it; update your card in Manage billing to keep your limit." :
+      ["unpaid", "incomplete", "incomplete_expired"].includes(b.status) ? "Your plan isn't paid, so the free limit applies. Update your card in Manage billing." :
+      b.cancel_at_period_end && until ? `${PLAN_NAME[b.subscribed_plan]} ends on ${until}. After that the free limit applies; your cards keep working.` :
+      returned && b.plan === "free" ? "Payment received. Your plan switches on in a few seconds: reload this page." :
+      "";
+    note.textContent = msg;
+    note.hidden = !msg;
+    if (returned && b.plan !== "free") history.replaceState(null, "", location.pathname + location.hash);
+
+    const box = $("[data-billing-plans]");
+    box.textContent = "";
+    const go = async (btn, path, body) => {
+      err.textContent = "";
+      btn.disabled = true;
+      try { location.assign((await api(path, { method: "POST", body: JSON.stringify(body || {}) })).url); }
+      catch (x) { if (x.message !== "unauthorized") err.textContent = x.message; btn.disabled = false; }
+    };
+    const manage = (text, cls) => el("button", { class: cls, type: "button", text, onclick: (e) => go(e.target, "/v1/billing/portal") });
+    for (const p of b.plans) {
+      const current = p.id === b.plan;
+      let action;
+      if (p.id === "enterprise") action = el("a", { class: "btn-sm ghost", href: "mailto:hello@x-card.dev?subject=X%20Card%20Enterprise", text: "Contact us" });
+      else if (current && b.plan !== "free") action = manage("Manage billing", "btn-sm");
+      else if (current) action = el("span", { class: "plan-current", text: "Current plan" });
+      else if (p.id === "free") action = b.plan !== "free" ? manage("Cancel in Manage billing", "btn-sm ghost") : el("span");
+      else if (b.plan !== "free") action = manage(`Switch to ${PLAN_NAME[p.id]}`, "btn-sm ghost");
+      else action = el("button", { class: "btn-sm", type: "button", text: `Choose ${PLAN_NAME[p.id]}`, onclick: (e) => go(e.target, "/v1/billing/checkout", { plan: p.id }) });
+      const price = el("div", { class: "plan-price", text: p.usd_month === null ? "Custom" : `$${p.usd_month}` });
+      if (p.usd_month) price.append(el("span", { text: " / month" }));
+      box.append(el("div", { class: "plan" + (current ? " is-current" : "") },
+        el("div", { class: "plan-name", text: PLAN_NAME[p.id] }),
+        price,
+        el("div", { class: "plan-cards", text: typeof p.cards === "number" ? `Up to ${p.cards} active cards` : `${p.cards[0].toUpperCase()}${p.cards.slice(1)} active cards` }),
+        action));
+    }
   }
 
   // ---------- card programs (issuers) ----------

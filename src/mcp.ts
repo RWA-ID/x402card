@@ -380,7 +380,7 @@ export class McpServer {
           return { decision: "preview", ...batchView(batch), note: "Nothing is issued yet. The person reviews this preview in the chat and confirms it there." };
         }
         let batch = await batchFor(this.store, id, org);
-        if (a.submit === true) batch = await startBatch(this.store, batch, org);
+        if (a.submit === true) batch = await startBatch(this.store, batch, org, await this.svc.orgCardLimit(org));
         batch = await advanceBatch(this.svc, this.store, batch);
         return { decision: batch.status === "preview" ? "preview" : "batch", ...batchView(batch) };
       }

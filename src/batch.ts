@@ -95,11 +95,11 @@ export async function batchFor(store: Store, id: string, org: Org): Promise<Batc
   return batch;
 }
 
-export async function startBatch(store: Store, batch: Batch, org: Org): Promise<Batch> {
+export async function startBatch(store: Store, batch: Batch, org: Org, limit = org.caps.cards): Promise<Batch> {
   if (batch.status !== "preview") return batch;
   const valid = batch.rows.filter((r) => r.status === "pending").length;
   if (!valid) throw new ServiceError("nothing_to_issue", "no row in this file can be issued");
-  const left = org.caps.cards - (await store.orgIndex(org.slug)).length;
+  const left = Math.max(0, limit - (await store.orgIndex(org.slug)).length);
   if (valid > left) throw new ServiceError("limit_reached", `${org.name} has room for ${left} more card${left === 1 ? "" : "s"}; this file has ${valid}`);
   const started = { ...batch, status: "running" as const, startedAt: Date.now() };
   await store.putBatch(started);
