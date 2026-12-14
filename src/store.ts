@@ -28,7 +28,7 @@
 //   batchlock:<id>           the batch's one runner (a minute at most)
 //   req:<id>                 a company's or merchant's access request from the site
 //   hold:<slug>              <slug>.xcard.eth is spoken for: a request under review (30 days) or a merchant's name
-import type { TextRecords } from "./policy/records.ts";
+import type { TextRecords } from "@xcard/core";
 import type { PendingApproval } from "./policy/approvals.ts";
 import type { RecordSource } from "./ens/gateway.ts";
 

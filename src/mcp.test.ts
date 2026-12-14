@@ -7,8 +7,8 @@ import { CardService } from "./service.ts";
 import { Store } from "./store.ts";
 import { FakeIssuer, MemoryKV } from "./testing.ts";
 import type { PayeeChecker } from "./policy/payee.ts";
-import { generateTapKey, tapSigner, type TapSigner } from "./tap/sign.ts";
-import { verifyTap } from "./tap/verify.ts";
+import { generateTapKey, tapSigner, type TapSigner } from "@xcard/core";
+import { verifyTap } from "@xcard/core";
 
 const ADMIN = "admin-token";
 

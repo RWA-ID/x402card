@@ -10,7 +10,9 @@
     "demo": "node scripts/demo.ts",
     "build:packages": "npm run build -w @xcard/core -w @xcard/sdk -w @xcard/cli",
     "test:packages": "npm test -w @xcard/core -w @xcard/sdk -w @xcard/cli",
-    "ci": "npm run typecheck && npm test && npm run build:packages && npm run test:packages"
+    "ci": "npm run typecheck && npm test && npm run build:packages && npm run test:packages",
+    "pretypecheck": "npm run -s build -w @xcard/core",
+    "pretest": "npm run -s build -w @xcard/core"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261005.1",
@@ -21,7 +23,8 @@
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.2.3",
     "@x402identity/payee": "^0.2.0",
-    "viem": "^2.57.3"
+    "viem": "^2.57.3",
+    "@xcard/core": "0.0.0"
   },
   "workspaces": [
     "packages/core",

@@ -32,11 +32,11 @@ import { FROM_APPROVALS, FROM_HELLO, accessRequestEmail, approvalEmail, claimEma
 import { RESERVED_KEYS, RESERVED_LABELS, gatewayResponse } from "./ens/gateway.ts";
 import { McpServer, authenticate, issueAccountWithToken, issueWithToken, mintAgentToken } from "./mcp.ts";
 import { ensApproverAuth } from "./policy/approver.ts";
-import { describeChanges } from "./policy/changes.ts";
-import { isEmail, maskEmail, publicRecords, type TextRecords } from "./policy/records.ts";
+import { describeChanges } from "@xcard/core";
+import { isEmail, maskEmail, publicRecords, type TextRecords } from "@xcard/core";
 import { ensPayeeChecker } from "./policy/payee.ts";
-import { b64, fromB64, tapSigner, type TapSigner } from "./tap/sign.ts";
-import { verifyTap } from "./tap/verify.ts";
+import { b64, fromB64, tapSigner, type TapSigner } from "@xcard/core";
+import { verifyTap } from "@xcard/core";
 import { AirwallexIssuer, CardService, DEMO_CARDS, DEMO_NAMESPACE, ORG_DEFAULT_CAPS, cardWord, describeError, fullName, labelOfKey, normalizeLabel } from "./service.ts";
 import { Store } from "./store.ts";
 import { advanceBatch, advanceRunning, batchFor, batchView, previewBatch, startBatch } from "./batch.ts";

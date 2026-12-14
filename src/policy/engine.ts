@@ -1,7 +1,7 @@
 // Policy engine: plain, deterministic code (no LLM). Maps ENS records to
 // Airwallex card controls and decides funding requests and freezes.
 import type { AuthorizationControls, IssuingTransaction } from "../airwallex/issuing.ts";
-import type { CardPolicy } from "./records.ts";
+import type { CardPolicy } from "@xcard/core";
 
 export interface EngineConfig {
   /** Global ceiling: funding above this always needs a human, whatever card.limit.tx says. */

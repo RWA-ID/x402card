@@ -21,7 +21,7 @@ import {
   zeroAddress,
 } from "viem";
 import { sign, serializeSignature } from "viem/accounts";
-import type { TextRecords } from "../policy/records.ts";
+import type { TextRecords } from "@xcard/core";
 
 /** The first namespace; its cards are stored under the bare label. */
 export const LEGACY_PARENT = "x402card.eth";

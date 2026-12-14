@@ -4,13 +4,13 @@
 // card numbers, Airwallex IDs or keys.
 import { CardService, DEMO_CARDS, DEMO_NAMESPACE, ServiceError, TEST_CARDS, cardWord, describeError, fullName, normalizeLabel } from "./service.ts";
 import type { Store } from "./store.ts";
-import type { TextRecords } from "./policy/records.ts";
+import type { TextRecords } from "@xcard/core";
 import { UI_MIME, approvalResource } from "./ui/approval.ts";
 import { issueResource } from "./ui/issue.ts";
 import { batchResource } from "./ui/batch.ts";
 import { advanceBatch, batchFor, batchView, previewBatch, startBatch } from "./batch.ts";
 import { cardResource } from "./ui/card.ts";
-import type { PolicyInput } from "./policy/changes.ts";
+import type { PolicyInput } from "@xcard/core";
 
 const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "x402card", title: "X Card", version: "0.4.0" };

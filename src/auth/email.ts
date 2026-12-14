@@ -5,7 +5,7 @@
 // The code is stored only as a hash, works once, for 10 minutes, with 5
 // tries. Sending is rate limited per email and per IP, so the endpoint can't
 // be used to flood someone's inbox or guess codes.
-import { isEmail } from "../policy/records.ts";
+import { isEmail } from "@xcard/core";
 import { sha256Hex } from "../mcp.ts";
 import type { Store } from "../store.ts";
 import { FROM_LOGIN, codeEmail, type Mailer } from "./mail.ts";

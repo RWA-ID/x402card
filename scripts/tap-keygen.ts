@@ -3,7 +3,7 @@
 // terminal log. Then: npx wrangler secret put TAP_PRIVATE_KEY < <file>, and delete the file.
 //   node scripts/tap-keygen.ts <out-file>
 import { writeFileSync } from "node:fs";
-import { generateTapKey, tapSigner } from "../src/tap/sign.ts";
+import { generateTapKey, tapSigner } from "@xcard/core";
 
 const out = process.argv[2];
 if (!out) {

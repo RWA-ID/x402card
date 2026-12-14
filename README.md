@@ -280,7 +280,7 @@ A frozen card signs nothing (`frozen`), and a deployment without a key returns `
    (`@signature-params` is the `Signature-Input` member verbatim, without the `sig2=` label.)
 6. Reject a nonce you've seen in the last 8 minutes.
 
-[`src/tap/verify.ts`](src/tap/verify.ts) implements these steps (with the nonce claimed only after the signature verifies, so a forged request can't burn a real agent's nonce). The Worker's `/demo-merchant/*` runs it:
+[`packages/core/src/tap/verify.ts`](packages/core/src/tap/verify.ts) implements these steps (with the nonce claimed only after the signature verifies, so a forged request can't burn a real agent's nonce). The Worker's `/demo-merchant/*` runs it:
 
 ```sh
 curl -s https://api.x-card.dev/demo-merchant/checkout \
@@ -310,7 +310,7 @@ Visa's published spec and its reference implementation disagree in a few places.
 | signature base | sample includes `sig2=` in `@signature-params` | `Signature-Input` verbatim minus `sig2=` | RFC 9421 form, the same as the reference code |
 | key lookup | `GET /keys?keyID=` → JWK | `GET {registry}/keys/{keyId}` → `{key_id, algorithm, public_key}` | serves both |
 
-[`src/tap/tap.test.ts`](src/tap/tap.test.ts) runs every X Card signature through a line-for-line port of the reference merchant's verifier, checks the RFC 8037 thumbprint test vector, and covers replay, wrong host or path, expired and future timestamps, unknown keys and other dictionary members.
+[`packages/core/src/tap/tap.test.ts`](packages/core/src/tap/tap.test.ts) runs every X Card signature through a line-for-line port of the reference merchant's verifier, checks the RFC 8037 thumbprint test vector, and covers replay, wrong host or path, expired and future timestamps, unknown keys and other dictionary members.
 
 ### Not yet
 
@@ -551,7 +551,7 @@ Wallet extensions don't inject into the chat's sandboxed frame in Claude.ai, so 
 
 ### Changing the policy
 
-`update_policy` takes only what changes, validates the result as a whole (`card.limit.tx ≤ card.limit.daily ≤ card.limit.monthly`), and classifies each change ([`src/policy/changes.ts`](src/policy/changes.ts)):
+`update_policy` takes only what changes, validates the result as a whole (`card.limit.tx ≤ card.limit.daily ≤ card.limit.monthly`), and classifies each change ([`packages/core/src/changes.ts`](packages/core/src/changes.ts)):
 
 | Change | Tightens | Loosens |
 |---|---|---|
@@ -862,19 +862,20 @@ src/
   service.ts            card operations behind the tools (Issuer interface)
   store.ts              KV layout
   ens/gateway.ts        CCIP-Read gateway + signing
-  policy/records.ts     ENS record schema + validation
   policy/engine.ts      records → controls, funding decisions, anomaly rules
   policy/approvals.ts   HMAC-bound approvals (funding, held payments, policy changes)
   policy/approver.ts    EIP-712 approvals signed by card.approver
-  policy/changes.ts     update_policy: what tightens, what loosens
   policy/payee.ts       payee gate: x402 payee-name check + card.payee decision
-  tap/sign.ts           Visa TAP signing (RFC 9421, Ed25519), keyid, key generation
-  tap/verify.ts         Visa TAP verification (the merchant side)
   airwallex/client.ts   auth, token cache, retries, request_id
   batch.ts              CSV batches: preview, confirm, resumable job
   airwallex/issuing.ts  cardholders, cards, transactions
   airwallex/simulator.ts  every sandbox simulation call behind one interface
 packages/core/          @xcard/core: code shared by the Worker and the SDK
+  records.ts            ENS record schema + validation
+  changes.ts            update_policy: what tightens, what loosens
+  approvals.ts          EIP-712 types the approver signs
+  tap/sign.ts           Visa TAP signing (RFC 9421, Ed25519), keyid, key generation
+  tap/verify.ts         Visa TAP verification (the merchant side)
 packages/sdk/           @xcard/sdk
 packages/cli/           @xcard/cli (the xcard command)
 .github/                CI (typecheck, tests, package builds, Worker bundle, secret scan) + Dependabot
