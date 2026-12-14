@@ -463,7 +463,32 @@ curl -s https://api.x-card.dev/api/merchants -H "Authorization: Bearer $ADMIN" -
 Before an agent pays, X Card checks that the checkout belongs to the merchant it means to pay ([how the check works](#verified-payee)). There are two ways to pass it:
 
 - **You have an ENS name:** set `org.x402.origins` on it. There's no sign-up, and X Card isn't involved.
-- **You don't:** [request a name on the site](https://x-card.dev/#merchants). After checking you control the domains, we publish `yourshop.xcard.eth` listing your origins, through the same signed gateway as the cards. There's nothing to buy, no gas and no key to manage.
+- **You don't:** claim `yourshop.xcard.eth` yourself, free, by proving you control your domain (below). We publish it through the same signed gateway as the cards: nothing to buy, no gas, no key to manage.
+
+### Claiming a merchant name
+
+```sh
+# 1. Claim the domain (a signed-in session, or an API key with merchants:write)
+curl -X POST https://api.x-card.dev/v1/merchants/claims -H "Authorization: Bearer $XCARD_KEY" \
+  -H "Content-Type: application/json" -d '{"domain":"acme.com"}'
+# → { "claim_id": "…", "names": ["acme.xcard.eth","acme-com.xcard.eth"],
+#     "dns": { "type": "TXT", "name": "_xcard.acme.com", "value": "xcard-verify=…" },
+#     "well_known": { "url": "https://acme.com/.well-known/xcard.json", "body": { "xcard-verify": "…" } } }
+
+# 2. Publish either proof, then verify
+curl -X POST https://api.x-card.dev/v1/merchants/claims/$CLAIM_ID/verify -H "Authorization: Bearer $XCARD_KEY"
+# → { "name": "acme.xcard.eth", "origins": ["https://acme.com"], "level": "domain", … }
+```
+
+- **The name comes from the domain.** `acme.com` gets `acme.xcard.eth`, or `acme-com.xcard.eth` if that's taken; nobody picks a name for a domain they don't control. Only registrable public domains; punycode domains go to manual review.
+- **Whoever proves the domain controls the name.** A later verified claim by someone else takes the listing over. There's no support ticket and no brand list.
+- **Kept honest daily.** X Card re-checks the proof every day. Three misses in a row suspend the listing, and the gateway stops serving it at once, without gas, because lapsed domains get resold. A passing check restores it. Keep the TXT record or the file in place.
+- **Origins** (`PATCH /v1/merchants/:slug {"origins": [...]}`) must be `https` on the verified domain or its subdomains.
+- **Payout wallets** for x402 (`org.x402.payto`, e.g. on Base) need that wallet's signature: get the text from `GET /v1/merchants/:slug/payto-message?network=eip155:8453&address=0x…`, sign it (`personal_sign`), and `POST /v1/merchants/:slug/payto {network, address, signature}`. Smart wallets (ERC-1271/6492) verify on Ethereum and Base.
+- **Two levels**, published as `org.xcard.verified`: `domain` (automatic) and `business` (a person reviewed the business). Any client can read it now; a card setting that pays only `business` merchants is on the roadmap.
+- `GET /v1/merchants/:slug` is the public listing; `DELETE /v1/merchants/:slug` unpublishes it.
+
+The gateway serves `org.x402.origins`, `org.x402.payto`, `org.xcard.verified` and `org.xcard.domain`, which any [x402 payee-name](#verified-payee) verifier reads.
 
 | A verified merchant gets | |
 |---|---|
@@ -643,6 +668,7 @@ A key acts as the person who made it, worked out live: it reaches the cards that
 | `cards:write` | issue, freeze, change policy (loosening still waits for the approver) |
 | `batches:write` | CSV batches (company operators only) |
 | `payments:write` | pay, request funding, TAP signatures for the key's cards, like an agent token |
+| `merchants:write` | claim and verify merchant names, set origins and payout wallets |
 
 Default: `cards:read` + `cards:write`. At most 10 keys per account; `DELETE /v1/keys/:id` revokes one at once. Only a SHA-256 of each key is stored.
 

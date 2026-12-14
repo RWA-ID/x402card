@@ -11,6 +11,7 @@
 //   /api/approvals[/:id]   list / decide escalated requests (an account decides those whose approver is its email)
 //   /api/cards             GET cards with records + pending count; POST issue a card {name, policy}
 //   /api/orgs              POST create or replace a company {slug, name, operators[], caps?} (admin token)
+//   /api/merchants/:slug/level  POST {level: domain|business}: a person reviewed the business behind a self-serve merchant name (admin token)
 //   /api/merchants         POST give a merchant <slug>.xcard.eth listing its origins {slug, name, origins[]} (admin token)
 //   /api/requests          GET access requests from the site (admin token)
 //   /api/cards/:name/unfreeze   human-only unfreeze
@@ -24,8 +25,8 @@
 //   /keys/:keyid           the same key in the agent-registry shape Visa's reference merchant fetches
 //   /demo-merchant/*       a merchant that verifies TAP signatures, for the demo
 //   cron (every minute)    anomaly check -> freeze
-import { createPublicClient, http, type Address, type Hex, type PublicClient } from "viem";
-import { mainnet } from "viem/chains";
+import { createPublicClient, http, verifyMessage, type Address, type Hex, type PublicClient } from "viem";
+import { base, mainnet } from "viem/chains";
 import { viemReader } from "@x402identity/payee";
 import { AirwallexClient, KvTokenStore } from "./airwallex/client.ts";
 import { AuthError, EmailAuth } from "./auth/email.ts";
@@ -39,6 +40,7 @@ import { ensPayeeChecker } from "./policy/payee.ts";
 import { b64, fromB64, tapSigner, type TapSigner } from "@xcard/core";
 import { verifyTap } from "@xcard/core";
 import { handleV1 } from "./v1.ts";
+import { MerchantError, Merchants, liveProbe } from "./merchants.ts";
 import { AirwallexIssuer, CardService, DEMO_CARDS, DEMO_NAMESPACE, ORG_DEFAULT_CAPS, cardWord, describeError, fullName, labelOfKey, normalizeLabel } from "./service.ts";
 import { Store } from "./store.ts";
 import { advanceBatch, advanceRunning, batchFor, batchView, previewBatch, startBatch } from "./batch.ts";
@@ -58,6 +60,8 @@ export interface Env {
   APPROVAL_URL?: string;
   /** Ethereum mainnet RPC for the payee gate's ENS reads. Public RPCs throttle Workers; a failed read holds the payment, never passes it. */
   ETH_RPC_URL?: string;
+  /** Base RPC for merchant payout-wallet signatures from smart wallets; a public endpoint when unset. */
+  BASE_RPC_URL?: string;
   /** Visa TAP signing key: an Ed25519 private JWK (scripts/tap-keygen.ts). */
   TAP_PRIVATE_KEY?: string;
   /** Local dev only (`wrangler dev --var ISSUER:fake`): in-memory issuer instead of Airwallex. */
@@ -106,6 +110,31 @@ export const CORS = {
 /** Mainnet client for ENS reads and signature checks (payee gate, approvers, sign-in). */
 export function ethClient(env: Env): PublicClient {
   return createPublicClient({ chain: mainnet, transport: http(env.ETH_RPC_URL) }) as PublicClient;
+}
+
+/**
+ * Self-serve merchant names. A slug is free unless it's reserved, a card, a company,
+ * or held by a request under review or an operator-listed merchant (merchants.ts
+ * handles its own listings).
+ */
+export function merchants(env: Env, store: Store): Merchants {
+  const baseClient = createPublicClient({ chain: base, transport: http(env.BASE_RPC_URL) });
+  return new Merchants({
+    store,
+    probe: liveProbe,
+    async slugFree(slug) {
+      if (RESERVED_LABELS.has(slug)) return false;
+      const key = `${slug}.${DEMO_CARDS.parent}`;
+      if (RESERVED_KEYS.has(key) || (await store.getCard(key)) || (await store.getOrg(slug))) return false;
+      return !(await store.getHold(slug));
+    },
+    // Ethereum and Base check smart wallets too (ERC-1271/6492); other EVM chains, EOAs only.
+    async verifySignature(network, address, message, signature) {
+      if (network === "eip155:1") return ethClient(env).verifyMessage({ address, message, signature });
+      if (network === "eip155:8453") return baseClient.verifyMessage({ address, message, signature });
+      return verifyMessage({ address, message, signature });
+    },
+  });
 }
 
 export function service(env: Env, store: Store, origin?: string): CardService {
@@ -264,6 +293,7 @@ export default {
         sessionEmail: (t) => new EmailAuth({ store, secret: env.APPROVAL_SECRET }).session(t),
         origin: url.origin,
         cors: CORS,
+        merchants: merchants(env, store),
       });
     }
 
@@ -372,6 +402,17 @@ export default {
           return json({ org }, 201);
         }
         if (path === "/api/requests" && req.method === "GET") return json({ requests: await store.listRequests() });
+        const lvl = path.match(/^\/api\/merchants\/([a-z0-9-]+)\/level$/);
+        if (lvl && req.method === "POST") {
+          const b = (await req.json().catch(() => ({}))) as { level?: unknown };
+          if (b.level !== "domain" && b.level !== "business") return json({ error: { code: "bad_input", message: "level: domain or business" } }, 400);
+          try {
+            return json(await merchants(env, store).setLevel(lvl[1], b.level));
+          } catch (e) {
+            if (e instanceof MerchantError) return json({ error: { code: e.code, message: e.message } }, 404);
+            throw e;
+          }
+        }
         if (path === "/api/merchants" && req.method === "POST") {
           const b = (await req.json().catch(() => ({}))) as { slug?: unknown; origins?: unknown };
           const bad = (message: string) => json({ error: { code: "bad_input", message } }, 400);
@@ -415,6 +456,8 @@ export default {
     const svc = service(env, store);
     ctx.waitUntil(svc.checkAll());
     ctx.waitUntil(advanceRunning(svc, store));
+    // A few merchant names a minute, each at most daily: a lapsed domain loses its listing.
+    ctx.waitUntil(merchants(env, store).recheckDue().catch(() => undefined));
   },
 } satisfies ExportedHandler<Env>;
 

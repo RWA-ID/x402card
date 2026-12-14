@@ -11,6 +11,7 @@
 import { publicRecords } from "@xcard/core";
 import { ApiKeyError, SCOPES, apiKeyFor, createApiKey, listApiKeys, revokeApiKey, type Scope } from "./apikeys.ts";
 import { McpServer, authenticate, type Caller } from "./mcp.ts";
+import { MerchantError, Merchants, view as merchantView } from "./merchants.ts";
 import { emailCards } from "./oauth/access.ts";
 import { openapi } from "./openapi.ts";
 import { describeError, fullName, normalizeLabel, type CardService } from "./service.ts";
@@ -24,6 +25,7 @@ export interface V1Deps {
   sessionEmail(token: string): Promise<string | null>;
   origin: string;
   cors: Record<string, string>;
+  merchants: Merchants;
 }
 
 type Who =
@@ -33,6 +35,7 @@ const ALL = new Set(Object.keys(SCOPES) as Scope[]);
 
 const STATUS: Record<string, number> = {
   unauthorized: 401,
+  not_verified: 422, needs_review: 409, bad_signature: 403,
   forbidden: 403, not_holder: 403, not_approver: 403, not_email_approver: 403, approver_cannot_sign: 403, insufficient_scope: 403,
   not_found: 404,
   exists: 409, already_decided: 409, claimed: 409, busy: 409, frozen: 409, limit_reached: 409, too_many_keys: 409, policy_changed: 409,
@@ -50,7 +53,7 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
   try {
     return await route();
   } catch (e) {
-    if (e instanceof ApiKeyError) return fail(e.code, e.message);
+    if (e instanceof ApiKeyError || e instanceof MerchantError) return fail(e.code, e.message);
     if (e instanceof BodyError) return fail("bad_input", e.message);
     const err = describeError(e);
     return fail(err.code, err.message);
@@ -64,6 +67,18 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
       const label = normalizeLabel(pol[1]);
       const records = publicRecords(await d.store.getRecords(label));
       return records ? json({ name: fullName(label), records }) : fail("not_found", `${fullName(label)} has no card`);
+    }
+
+    const pubMerchant = path.match(/^\/v1\/merchants\/([a-z0-9-]+)(\/payto-message)?$/);
+    if (pubMerchant && method === "GET") {
+      const m = await d.merchants.get(pubMerchant[1]);
+      if (!m) return fail("not_found", `${pubMerchant[1]}.xcard.eth isn't a merchant name`);
+      if (!pubMerchant[2]) return json(merchantView(m));
+      const u = new URL(req.url);
+      const network = u.searchParams.get("network") ?? "";
+      const address = u.searchParams.get("address") ?? "";
+      if (!/^eip155:[1-9][0-9]*$/.test(network) || !/^0x[0-9a-fA-F]{40}$/.test(address)) return fail("bad_input", "pass ?network=eip155:<chain id>&address=0x…");
+      return json({ message: Merchants.paytoMessage(m.slug, network, address) });
     }
 
     const token = (req.headers.get("Authorization") ?? "").match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
@@ -103,6 +118,25 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
         scopes: [...who.scopes],
         ...(who.email ? { org: orgView(await d.store.orgOf(who.email)) } : {}),
       });
+    }
+
+    if (path === "/v1/merchants" || path.startsWith("/v1/merchants/")) {
+      if (!who.email) return fail("forbidden", "merchant names belong to a person: use an API key or a signed-in session");
+      if (!who.scopes.has("merchants:write")) return fail("insufficient_scope", "this key lacks the merchants:write scope");
+      const email = who.email;
+      if (path === "/v1/merchants" && method === "GET") return json({ merchants: await d.merchants.mine(email) });
+      if (path === "/v1/merchants/claims" && method === "POST") return json(await d.merchants.claim(email, (await body(req)).domain), 201);
+      const v = path.match(/^\/v1\/merchants\/claims\/([0-9a-f-]{36})\/verify$/);
+      if (v && method === "POST") return json(await d.merchants.verify(email, v[1]));
+      const m = path.match(/^\/v1\/merchants\/([a-z0-9-]+)(\/payto(?:\/([^/]+))?)?$/);
+      if (m && !m[2] && method === "PATCH") return json(await d.merchants.setOrigins(email, m[1], (await body(req)).origins));
+      if (m && !m[2] && method === "DELETE") {
+        await d.merchants.remove(email, m[1]);
+        return json({ removed: `${m[1]}.xcard.eth` });
+      }
+      if (m && m[2] && !m[3] && method === "POST") return json(await d.merchants.addPayto(email, m[1], await body(req)));
+      if (m && m[3] && method === "DELETE") return json(await d.merchants.removePayto(email, m[1], decodeURIComponent(m[3])));
+      return fail("not_found", "no such route; see /v1/openapi.json");
     }
 
     if (path === "/v1/cards" && method === "GET") return run("list_cards", {}, "cards:read");

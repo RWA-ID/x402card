@@ -28,6 +28,10 @@
 //   batchlock:<id>           the batch's one runner (a minute at most)
 //   req:<id>                 a company's or merchant's access request from the site
 //   hold:<slug>              <slug>.xcard.eth is spoken for: a request under review (30 days) or a merchant's name
+//   merchant:<slug>          a self-serve merchant name (merchants.ts): domain, owner email, origins, payto, status
+//   mdomain:<domain>         the slug a verified domain holds
+//   merchants:<email>        slugs that email manages
+//   mclaim:<id>              a domain claim waiting for its DNS/well-known proof (7 days)
 //   apikey:<sha256>          an API key (xk_…) -> ApiKey { id, email, name, scopes, … } (see apikeys.ts)
 //   apikeys:<email>          that email's keys: [{ id, hash }]
 import type { TextRecords } from "@xcard/core";
@@ -141,6 +145,24 @@ export class Store implements RecordSource {
 
   getRecords(label: string) { return this.kv.get<TextRecords>(`rec:${label}`, "json"); }
   putRecords(label: string, r: TextRecords) { return this.kv.put(`rec:${label}`, JSON.stringify(r)); }
+  /** Records outside the card schema (a merchant's org.x402.* and org.xcard.*). */
+  putAnyRecords(label: string, r: Record<string, string>) { return this.kv.put(`rec:${label}`, JSON.stringify(r)); }
+  deleteRecordsOf(label: string) { return this.kv.delete(`rec:${label}`); }
+
+  // Plain JSON values, for modules that own their own prefixes (merchants.ts).
+  kvGet<T>(key: string) { return this.kv.get<T>(key, "json"); }
+  kvPut(key: string, v: unknown, ttlS?: number) { return this.kv.put(key, JSON.stringify(v), ttlS ? { expirationTtl: ttlS } : undefined); }
+  kvDelete(key: string) { return this.kv.delete(key); }
+  async kvKeys(prefix: string): Promise<string[]> {
+    const out: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.kv.list({ prefix, cursor });
+      out.push(...page.keys.map((k) => k.name));
+      cursor = page.list_complete ? undefined : (page as { cursor?: string }).cursor;
+    } while (cursor);
+    return out;
+  }
 
   getCard(label: string) { return this.kv.get<CardRef>(`card:${label}`, "json"); }
   putCard(label: string, c: CardRef) { return this.kv.put(`card:${label}`, JSON.stringify(c)); }

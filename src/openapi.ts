@@ -91,6 +91,22 @@ export function openapi(origin: string) {
         post: op("Visa TAP signature headers for an agent's request to a merchant", "payments:write", { parameters: [name], requestBody: jsonBody({ type: "object", required: ["url", "purpose"], properties: { url: { type: "string" }, purpose: { type: "string", enum: ["browse", "checkout"] } } }) }),
       },
       "/v1/approvals/{id}": { get: op("An approval's status and its approval_url (deciding is for the approver, on that page)", "cards:read", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
+      "/v1/merchants": { get: op("Your merchant names", "merchants:write") },
+      "/v1/merchants/claims": {
+        post: op("Claim a domain: returns the DNS TXT record or well-known file that proves it", "merchants:write", { requestBody: jsonBody({ type: "object", required: ["domain"], properties: { domain: { type: "string" } } }) }),
+      },
+      "/v1/merchants/claims/{id}/verify": { post: op("Check the proof and publish <slug>.xcard.eth", "merchants:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
+      "/v1/merchants/{slug}": {
+        get: op("A merchant name's public listing", null, { security: [], parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" }, description: "The name\u2019s label: acme for acme.xcard.eth" }] }),
+        patch: op("Set origins (https, on the verified domain)", "merchants:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" }, description: "The name\u2019s label: acme for acme.xcard.eth" }], requestBody: jsonBody({ type: "object", required: ["origins"], properties: { origins: { type: "array", items: { type: "string" } } } }) }),
+        delete: op("Unpublish a merchant name", "merchants:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" }, description: "The name\u2019s label: acme for acme.xcard.eth" }] }),
+      },
+      "/v1/merchants/{slug}/payto-message": {
+        get: op("The text a payout wallet signs", null, { security: [], parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" }, description: "The name\u2019s label: acme for acme.xcard.eth" }, { name: "network", in: "query", required: true, schema: { type: "string" } }, { name: "address", in: "query", required: true, schema: { type: "string" } }] }),
+      },
+      "/v1/merchants/{slug}/payto": {
+        post: op("Add a payout wallet with its signature", "merchants:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" }, description: "The name\u2019s label: acme for acme.xcard.eth" }], requestBody: jsonBody({ type: "object", required: ["network", "address", "signature"], properties: { network: { type: "string" }, address: { type: "string" }, signature: { type: "string" } } }) }),
+      },
       "/v1/batches": { post: op("Preview a CSV of cards (company operators); nothing is issued until start", "batches:write", { requestBody: jsonBody({ type: "object", required: ["csv"], properties: { csv: { type: "string" } } }) }) },
       "/v1/batches/{id}": { get: op("A batch's progress", "batches:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
       "/v1/batches/{id}/start": { post: op("Start issuing a previewed batch", "batches:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
