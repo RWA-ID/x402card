@@ -8,9 +8,14 @@
 //   xs_…  an email session (the console, `xcard login`): the person, all scopes
 //   the admin token: everything (operator only)
 // Public, no token: GET /v1/openapi.json, GET /v1/policy/:name.
-import { publicRecords } from "@xcard/core";
+import { parseRecords, publicRecords, type TapVerdict } from "@xcard/core";
+import { precheckPayment } from "./policy/engine.ts";
+import { PRICES, paid, requirements, type X402Config } from "./x402.ts";
 import { ApiKeyError, SCOPES, apiKeyFor, createApiKey, listApiKeys, revokeApiKey, type Scope } from "./apikeys.ts";
 import { McpServer, authenticate, type Caller } from "./mcp.ts";
+import { MerchantError, Merchants, view as merchantView } from "./merchants.ts";
+import { ConnectionError, type Connections } from "./issuers/connections.ts";
+import { ADAPTERS, CAPABILITIES } from "./issuers/registry.ts";
 import { emailCards } from "./oauth/access.ts";
 import { openapi } from "./openapi.ts";
 import { describeError, fullName, normalizeLabel, type CardService } from "./service.ts";
@@ -24,6 +29,14 @@ export interface V1Deps {
   sessionEmail(token: string): Promise<string | null>;
   origin: string;
   cors: Record<string, string>;
+  merchants: Merchants;
+  connections: Connections | null;
+  /** Paid endpoints over x402 on Base; null = off on this deployment. */
+  x402: X402Config | null;
+  /** x402 payee-name check: does this origin (and payTo, if given) belong to the named merchant? */
+  payeeCheck(name: string, origin: string, network?: string, payTo?: string): Promise<unknown>;
+  /** TAP verification of a merchant's forwarded request against X Card's agent keys. */
+  tapVerify(req: Request): Promise<TapVerdict>;
 }
 
 type Who =
@@ -33,6 +46,8 @@ const ALL = new Set(Object.keys(SCOPES) as Scope[]);
 
 const STATUS: Record<string, number> = {
   unauthorized: 401,
+  credentials_rejected: 422, in_use: 409, not_configured: 503, disconnected: 409, not_supported: 409,
+  not_verified: 422, needs_review: 409, bad_signature: 403,
   forbidden: 403, not_holder: 403, not_approver: 403, not_email_approver: 403, approver_cannot_sign: 403, insufficient_scope: 403,
   not_found: 404,
   exists: 409, already_decided: 409, claimed: 409, busy: 409, frozen: 409, limit_reached: 409, too_many_keys: 409, policy_changed: 409,
@@ -50,7 +65,7 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
   try {
     return await route();
   } catch (e) {
-    if (e instanceof ApiKeyError) return fail(e.code, e.message);
+    if (e instanceof ApiKeyError || e instanceof MerchantError || e instanceof ConnectionError) return fail(e.code, e.message);
     if (e instanceof BodyError) return fail("bad_input", e.message);
     const err = describeError(e);
     return fail(err.code, err.message);
@@ -64,6 +79,63 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
       const label = normalizeLabel(pol[1]);
       const records = publicRecords(await d.store.getRecords(label));
       return records ? json({ name: fullName(label), records }) : fail("not_found", `${fullName(label)} has no card`);
+    }
+
+    // Paid over x402 (USDC on Base). Input is checked first: nobody pays for a bad request.
+    if (path === "/v1/x402" && method === "GET") {
+      return json(d.x402
+        ? { enabled: true, endpoints: Object.fromEntries(Object.entries(PRICES).map(([k, p]) => [`POST /v1/x402/${k}`, { usdc: Number(p.amount) / 1e6, description: p.description, accepts: [requirements(d.x402!, p)] }])) }
+        : { enabled: false });
+    }
+    const x = path.match(/^\/v1\/x402\/(payee-check|tap-verify|policy-check)$/);
+    if (x && method === "POST") {
+      if (!d.x402) return fail("not_configured", "paid endpoints aren't enabled on this deployment");
+      const b = await body(req);
+      const str = (k: string) => (typeof b[k] === "string" ? (b[k] as string).trim() : "");
+      let work: () => Promise<Response>;
+      if (x[1] === "payee-check") {
+        const name = str("name").toLowerCase();
+        const origin = str("origin");
+        const network = str("network") || undefined;
+        const payTo = str("pay_to") || undefined;
+        if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(name) || !/^https?:\/\/[^/]+/.test(origin)) return fail("bad_input", "name (an ENS name) and origin (https://…) are required");
+        if ((network && !/^eip155:[1-9][0-9]*$/.test(network)) || (payTo && !/^0x[0-9a-fA-F]{40}$/.test(payTo)) || Boolean(network) !== Boolean(payTo)) return fail("bad_input", "pass network (eip155:<id>) and pay_to (0x…) together, or neither");
+        work = async () => json(await d.payeeCheck(name, origin, network, payTo));
+      } else if (x[1] === "tap-verify") {
+        const url = str("url");
+        const headers = b.headers as Record<string, unknown> | undefined;
+        if (!/^https:\/\//.test(url) || !headers || typeof headers !== "object") return fail("bad_input", "url (the request the agent made) and headers (incl. signature-input and signature) are required");
+        const h = new Headers();
+        for (const [k, v] of Object.entries(headers)) if (typeof v === "string") h.set(k, v);
+        const forwarded = new Request(url, { method: str("method") || "GET", headers: h });
+        work = async () => json(await d.tapVerify(forwarded));
+      } else {
+        const amount = Number(b.amount);
+        const currency = str("currency").toUpperCase();
+        const mcc = str("mcc");
+        if (!Number.isFinite(amount) || amount <= 0 || !/^[A-Z]{3}$/.test(currency) || !/^\d{4}$/.test(mcc)) return fail("bad_input", "amount, currency (USD) and mcc (4 digits) are required");
+        const label = normalizeLabel(str("name"));
+        const records = await d.store.getRecords(label);
+        if (!records) return fail("not_found", `${fullName(label)} has no card`);
+        work = async () => {
+          const policy = parseRecords(records);
+          if (policy.status === "frozen") return json({ name: fullName(label), ok: false, code: "FROZEN", reason: "the card is frozen" });
+          return json({ name: fullName(label), ...precheckPayment(policy, { amount, currency, mcc }) });
+        };
+      }
+      return paid(req, d.x402, PRICES[x[1]], d.cors, work);
+    }
+
+    const pubMerchant = path.match(/^\/v1\/merchants\/([a-z0-9-]+)(\/payto-message)?$/);
+    if (pubMerchant && method === "GET") {
+      const m = await d.merchants.get(pubMerchant[1]);
+      if (!m) return fail("not_found", `${pubMerchant[1]}.xcard.eth isn't a merchant name`);
+      if (!pubMerchant[2]) return json(merchantView(m));
+      const u = new URL(req.url);
+      const network = u.searchParams.get("network") ?? "";
+      const address = u.searchParams.get("address") ?? "";
+      if (!/^eip155:[1-9][0-9]*$/.test(network) || !/^0x[0-9a-fA-F]{40}$/.test(address)) return fail("bad_input", "pass ?network=eip155:<chain id>&address=0x…");
+      return json({ message: Merchants.paytoMessage(m.slug, network, address) });
     }
 
     const token = (req.headers.get("Authorization") ?? "").match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
@@ -103,6 +175,48 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
         scopes: [...who.scopes],
         ...(who.email ? { org: orgView(await d.store.orgOf(who.email)) } : {}),
       });
+    }
+
+    if (path === "/v1/merchants" || path.startsWith("/v1/merchants/")) {
+      if (!who.email) return fail("forbidden", "merchant names belong to a person: use an API key or a signed-in session");
+      if (!who.scopes.has("merchants:write")) return fail("insufficient_scope", "this key lacks the merchants:write scope");
+      const email = who.email;
+      if (path === "/v1/merchants" && method === "GET") return json({ merchants: await d.merchants.mine(email) });
+      if (path === "/v1/merchants/claims" && method === "POST") return json(await d.merchants.claim(email, (await body(req)).domain), 201);
+      const v = path.match(/^\/v1\/merchants\/claims\/([0-9a-f-]{36})\/verify$/);
+      if (v && method === "POST") return json(await d.merchants.verify(email, v[1]));
+      const m = path.match(/^\/v1\/merchants\/([a-z0-9-]+)(\/payto(?:\/([^/]+))?)?$/);
+      if (m && !m[2] && method === "PATCH") return json(await d.merchants.setOrigins(email, m[1], (await body(req)).origins));
+      if (m && !m[2] && method === "DELETE") {
+        await d.merchants.remove(email, m[1]);
+        return json({ removed: `${m[1]}.xcard.eth` });
+      }
+      if (m && m[2] && !m[3] && method === "POST") return json(await d.merchants.addPayto(email, m[1], await body(req)));
+      if (m && m[3] && method === "DELETE") return json(await d.merchants.removePayto(email, m[1], decodeURIComponent(m[3])));
+      return fail("not_found", "no such route; see /v1/openapi.json");
+    }
+
+    // A company's issuer account. Credentials are a person's to set: a session only, never a key.
+    if (path === "/v1/issuers" && method === "GET") {
+      return json({
+        issuers: Object.values(ADAPTERS).map((a) => ({ id: a.id, name: a.name, fields: a.fields, environments: a.environments, capabilities: Object.fromEntries(a.environments.map((e) => [e, a.capabilities(e)])) })),
+        capabilities: CAPABILITIES,
+      });
+    }
+    if (path === "/v1/org/issuer") {
+      const org = who.email ? await d.store.orgOf(who.email) : null;
+      if (!org) return fail("forbidden", "only a company's operator manages its issuer connection");
+      if (!d.connections) return fail("not_configured", "issuer connections aren't configured on this deployment");
+      if (method === "GET") {
+        const c = await d.connections.get(org.slug);
+        return json({ org: org.slug, connection: c ? d.connections.view(c) : null, note: c ? undefined : "No issuer connected: the company's cards are issued on X Card's sandbox." });
+      }
+      if (who.via !== "session") return fail("forbidden", "issuer credentials are set from a signed-in session (the console or `xcard login`), never with an API key");
+      if (method === "PUT") return json({ org: org.slug, connection: await d.connections.connect(org.slug, who.email!, await body(req)) });
+      if (method === "DELETE") {
+        await d.connections.disconnect(org.slug);
+        return json({ org: org.slug, connection: null });
+      }
     }
 
     if (path === "/v1/cards" && method === "GET") return run("list_cards", {}, "cards:read");

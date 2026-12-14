@@ -122,6 +122,8 @@
     $("[data-org]").hidden = !me.org;
     $("[data-batch]").hidden = !me.org;
     if (me.org) initBatch();
+    $("[data-keys]").hidden = !!me.admin;
+    if (!me.admin) initKeys();
     if (me.org) $("[data-pending-title]").textContent = "Waiting on approval";
     (configureIssue ??= initIssue())();
     load();
@@ -388,6 +390,69 @@
 
   // ---------- cards: the same card face as the home page ----------
   let highlight = "";
+  // ---------- API keys (/v1/keys, email sessions only) ----------
+  let keysReady = false;
+  function initKeys() {
+    const scopesBox = $("[data-keys-scopes]");
+    const err = $("[data-keys-err]");
+    // Fresh each sign-in: an operator also gets the CSV scope.
+    scopesBox.querySelectorAll("label").forEach((n) => n.remove());
+    const offered = ["cards:read", "cards:write", ...(me.org ? ["batches:write"] : []), "payments:write"];
+    for (const sc of offered) {
+      const box = el("input", { type: "checkbox", value: sc });
+      box.checked = sc === "cards:read" || sc === "cards:write";
+      scopesBox.append(el("label", {}, box, sc));
+    }
+    loadKeys();
+    if (keysReady) return;
+    keysReady = true;
+    $("[data-keys-form]").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      err.textContent = "";
+      const scopes = [...scopesBox.querySelectorAll("input:checked")].map((i) => i.value);
+      if (!scopes.length) { err.textContent = "Pick at least one scope."; return; }
+      const btn = e.submitter || e.target.querySelector("button");
+      btn.disabled = true;
+      try {
+        const k = await api("/v1/keys", { method: "POST", body: JSON.stringify({ name: $("[data-keys-name]").value.trim() || undefined, scopes }) });
+        $("[data-keys-value]").textContent = k.key;
+        $("[data-keys-copy]").textContent = "copy";
+        $("[data-keys-new]").hidden = false;
+        $("[data-keys-name]").value = "";
+        loadKeys();
+      } catch (x) { if (x.message !== "unauthorized") err.textContent = x.message; }
+      btn.disabled = false;
+    });
+    $("[data-keys-copy]").addEventListener("click", async (e) => {
+      try { await navigator.clipboard.writeText($("[data-keys-value]").textContent); e.target.textContent = "copied"; } catch { e.target.textContent = "copy failed"; }
+    });
+  }
+
+  async function loadKeys() {
+    const box = $("[data-keys-list]");
+    let keys;
+    try { ({ keys } = await api("/v1/keys")); } catch (x) { if (x.message !== "unauthorized") $("[data-keys-err]").textContent = "Couldn't load keys: " + x.message; return; }
+    $("[data-keys-count]").textContent = keys.length ? `${keys.length} key${keys.length === 1 ? "" : "s"}` : "";
+    box.textContent = "";
+    if (!keys.length) { box.append(el("div", { class: "empty", text: "No keys yet." })); return; }
+    const tbody = el("tbody");
+    for (const k of keys) {
+      const revoke = el("button", { class: "btn-xs", type: "button", text: "Revoke", onclick: async (e) => {
+        if (e.target.dataset.armed !== "1") { e.target.dataset.armed = "1"; e.target.textContent = "Confirm revoke"; return; }
+        e.target.disabled = true;
+        try { await api(`/v1/keys/${k.id}`, { method: "DELETE" }); loadKeys(); } catch (x) { $("[data-keys-err]").textContent = x.message; e.target.disabled = false; }
+      } });
+      tbody.append(el("tr", {},
+        el("td", { text: k.name }),
+        el("td", { class: "mono", text: "xk_" + k.id + "…" }),
+        el("td", { text: k.scopes.join(", ") }),
+        el("td", { text: k.last_used_at ? ago(Date.parse(k.last_used_at)) : "never" }),
+        el("td", {}, revoke)));
+    }
+    box.append(el("div", { class: "batch-scroll" }, el("table", { class: "batch-table" },
+      el("thead", {}, el("tr", {}, ...["Name", "Key", "Scopes", "Last used", ""].map((h) => el("th", { text: h })))), tbody)));
+  }
+
   function renderFleet(cards) {
     const box = $("[data-fleet]");
     $("[data-fleet-count]").textContent = cards.length ? `${cards.length} card${cards.length === 1 ? "" : "s"}` : "";

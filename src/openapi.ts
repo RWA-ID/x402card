@@ -91,6 +91,34 @@ export function openapi(origin: string) {
         post: op("Visa TAP signature headers for an agent's request to a merchant", "payments:write", { parameters: [name], requestBody: jsonBody({ type: "object", required: ["url", "purpose"], properties: { url: { type: "string" }, purpose: { type: "string", enum: ["browse", "checkout"] } } }) }),
       },
       "/v1/approvals/{id}": { get: op("An approval's status and its approval_url (deciding is for the approver, on that page)", "cards:read", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
+      "/v1/merchants": { get: op("Your merchant names", "merchants:write") },
+      "/v1/merchants/claims": {
+        post: op("Claim a domain: returns the DNS TXT record or well-known file that proves it", "merchants:write", { requestBody: jsonBody({ type: "object", required: ["domain"], properties: { domain: { type: "string" } } }) }),
+      },
+      "/v1/merchants/claims/{id}/verify": { post: op("Check the proof and publish <slug>.xcard.eth", "merchants:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
+      "/v1/merchants/{slug}": {
+        get: op("A merchant name's public listing", null, { security: [], parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" }, description: "The name\u2019s label: acme for acme.xcard.eth" }] }),
+        patch: op("Set origins (https, on the verified domain)", "merchants:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" }, description: "The name\u2019s label: acme for acme.xcard.eth" }], requestBody: jsonBody({ type: "object", required: ["origins"], properties: { origins: { type: "array", items: { type: "string" } } } }) }),
+        delete: op("Unpublish a merchant name", "merchants:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" }, description: "The name\u2019s label: acme for acme.xcard.eth" }] }),
+      },
+      "/v1/merchants/{slug}/payto-message": {
+        get: op("The text a payout wallet signs", null, { security: [], parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" }, description: "The name\u2019s label: acme for acme.xcard.eth" }, { name: "network", in: "query", required: true, schema: { type: "string" } }, { name: "address", in: "query", required: true, schema: { type: "string" } }] }),
+      },
+      "/v1/merchants/{slug}/payto": {
+        post: op("Add a payout wallet with its signature", "merchants:write", { parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" }, description: "The name\u2019s label: acme for acme.xcard.eth" }], requestBody: jsonBody({ type: "object", required: ["network", "address", "signature"], properties: { network: { type: "string" }, address: { type: "string" }, signature: { type: "string" } } }) }),
+      },
+      "/v1/issuers": { get: op("Issuer adapters: credential fields, environments, capabilities", null) },
+      "/v1/org/issuer": {
+        get: op("The company's connected issuer account (operators)", null),
+        put: op("Connect or rotate the company's issuer credentials (operator, signed-in session only; checked before saving)", null, {
+          requestBody: jsonBody({ type: "object", required: ["issuer", "environment", "credentials"], properties: { issuer: { type: "string" }, environment: { type: "string", enum: ["sandbox", "production"] }, credentials: { type: "object", additionalProperties: { type: "string" } } } }),
+        }),
+        delete: op("Disconnect (refused while cards are on it)", null),
+      },
+      "/v1/x402": { get: op("Paid endpoints and their x402 terms (USDC on Base)", null, { security: [] }) },
+      "/v1/x402/payee-check": { post: { ...op("Paid (x402): does this origin and payTo belong to the named merchant?", null, { security: [], requestBody: jsonBody({ type: "object", required: ["name", "origin"], properties: { name: { type: "string" }, origin: { type: "string" }, network: { type: "string" }, pay_to: { type: "string" } } }) }), responses: { "200": ok("Result; receipt in PAYMENT-RESPONSE"), "402": ok("Payment required: terms in PAYMENT-REQUIRED"), "4XX": err } } },
+      "/v1/x402/tap-verify": { post: { ...op("Paid (x402): verify an agent request's Visa TAP signature", null, { security: [], requestBody: jsonBody({ type: "object", required: ["url", "headers"], properties: { url: { type: "string" }, method: { type: "string" }, headers: { type: "object", additionalProperties: { type: "string" } } } }) }), responses: { "200": ok("Verdict"), "402": ok("Payment required"), "4XX": err } } },
+      "/v1/x402/policy-check": { post: { ...op("Paid (x402): would this payment pass the card's public policy?", null, { security: [], requestBody: jsonBody({ type: "object", required: ["name", "amount", "currency", "mcc"], properties: { name: { type: "string" }, amount: { type: "number" }, currency: { type: "string" }, mcc: { type: "string" } } }) }), responses: { "200": ok("Result"), "402": ok("Payment required"), "4XX": err } } },
       "/v1/batches": { post: op("Preview a CSV of cards (company operators); nothing is issued until start", "batches:write", { requestBody: jsonBody({ type: "object", required: ["csv"], properties: { csv: { type: "string" } } }) }) },
       "/v1/batches/{id}": { get: op("A batch's progress", "batches:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
       "/v1/batches/{id}/start": { post: op("Start issuing a previewed batch", "batches:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },

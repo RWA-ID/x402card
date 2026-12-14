@@ -13,12 +13,20 @@ const env = {
   GATEWAY_SIGNER_KEY: "0x" + "11".repeat(32),
   RESEND_API_KEY: "re_test",
   APPROVAL_URL: "https://x-card.dev/approve#{id}",
+  CONNECTIONS_KEY: "ab".repeat(32),
 } as unknown as Env;
 
 const sent: { to: string[]; text: string }[] = [];
+const txt = new Map<string, string>();
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (url.startsWith("https://cloudflare-dns.com/dns-query")) {
+    const name = new URL(url).searchParams.get("name")!;
+    const v = txt.get(name);
+    return Response.json(v ? { Answer: [{ type: 16, data: `"${v}"` }] } : {});
+  }
+  if (url.includes("/.well-known/xcard.json")) return new Response("", { status: 404 });
   if (url === "https://api.resend.com/emails") {
     sent.push(JSON.parse(String(init?.body)));
     return new Response(JSON.stringify({ id: "e1" }), { status: 200 });
@@ -134,4 +142,55 @@ test("v1: an agent token reads and pays for its own card only", async () => {
   assert.equal((await call("GET", `/v1/cards/${two}`, undefined, agent)).status, 403);
   assert.equal((await call("POST", "/v1/cards", { name: "three" }, agent)).status, 403);
   assert.equal((await call("PATCH", `/v1/cards/${one.body.card.name}/policy`, { limit_tx: 1 }, agent)).status, 403);
+});
+
+test("v1: merchant names over the API", async () => {
+  const s = await signIn("shop@v1merchant.com");
+  const claim = await call("POST", "/v1/merchants/claims", { domain: "v1merchant.com" }, s);
+  assert.equal(claim.status, 201, JSON.stringify(claim.body));
+  assert.equal((await call("POST", `/v1/merchants/claims/${claim.body.claim_id}/verify`, undefined, s)).status, 422);
+  txt.set(claim.body.dns.name, claim.body.dns.value);
+  const v = await call("POST", `/v1/merchants/claims/${claim.body.claim_id}/verify`, undefined, s);
+  assert.equal(v.status, 200, JSON.stringify(v.body));
+  assert.equal(v.body.name, "v1merchant.xcard.eth");
+
+  // Public: the listing, and the records the gateway serves.
+  const pub = await call("GET", "/v1/merchants/v1merchant");
+  assert.equal(pub.body.domain, "v1merchant.com");
+  assert.equal(pub.body.email, undefined);
+  const recs = await call("GET", "/public/cards/v1merchant.xcard.eth");
+  assert.equal(recs.body.records["org.x402.origins"], "https://v1merchant.com");
+
+  // A default key can't touch merchant names; one with merchants:write can; agents never.
+  const plain = (await call("POST", "/v1/keys", {}, s)).body.key;
+  assert.equal((await call("GET", "/v1/merchants", undefined, plain)).status, 403);
+  const mk = (await call("POST", "/v1/keys", { scopes: ["merchants:write", "cards:write"] }, s)).body.key;
+  assert.equal((await call("GET", "/v1/merchants", undefined, mk)).body.merchants.length, 1);
+  const agent = (await call("POST", "/v1/cards", { name: "shopbot" }, mk)).body.agent_token;
+  assert.equal((await call("GET", "/v1/merchants", undefined, agent)).status, 403);
+
+  // A merchant name can't then be taken as a card or a company name.
+  assert.equal((await call("GET", "/api/names/v1merchant", undefined, "admin-token")).body.available, false);
+  assert.equal((await call("DELETE", "/v1/merchants/v1merchant", undefined, mk)).status, 200);
+  assert.equal((await call("GET", "/v1/merchants/v1merchant")).status, 404);
+});
+
+test("v1: a company's issuer connection is its operators', set from a session only", async () => {
+  assert.equal((await call("POST", "/api/orgs", { slug: "v1co", name: "V1 Co", operators: ["ops@v1co.com"] }, "admin-token")).status, 201);
+  const ops = await signIn("ops@v1co.com");
+  const outsider = await signIn("someone@v1else.com");
+  const key = (await call("POST", "/v1/keys", {}, ops)).body.key;
+
+  const list = await call("GET", "/v1/issuers", undefined, key);
+  assert.equal(list.body.issuers[0].id, "airwallex");
+  assert.deepEqual(list.body.issuers[0].fields.map((f: any) => f.key), ["client_id", "api_key"]);
+
+  const none = await call("GET", "/v1/org/issuer", undefined, ops);
+  assert.equal(none.status, 200);
+  assert.equal(none.body.connection, null);
+  assert.equal((await call("GET", "/v1/org/issuer", undefined, outsider)).status, 403, "not an operator");
+  const body = { issuer: "airwallex", environment: "sandbox", credentials: { client_id: "x", api_key: "y" } };
+  assert.equal((await call("PUT", "/v1/org/issuer", body, key)).status, 403, "never with an API key");
+  assert.equal((await call("PUT", "/v1/org/issuer", { ...body, issuer: "nope" }, ops)).status, 400);
+  assert.equal((await call("PUT", "/v1/org/issuer", { ...body, credentials: { client_id: "x" } }, ops)).status, 400);
 });
