@@ -84,6 +84,7 @@ button { font-family: inherit; }
 .nav-left { display: flex; align-items: center; gap: 12px; }
 .nav-left .wordmark { font-size: 17px; }
 .pill-sandbox { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.1em; color: var(--muted); border: 1px solid rgb(var(--ink) / 0.1); border-radius: 999px; padding: 3px 8px; }
+.pill-live { color: var(--success); border-color: color-mix(in oklch, var(--success) 40%, transparent); vertical-align: middle; margin-left: 8px; font-weight: 500; }
 .nav-links { display: flex; align-items: center; gap: clamp(12px, 3vw, 28px); font-size: 14px; }
 .nav-links a { color: var(--muted); }
 .nav-links a:hover { color: var(--text); }
@@ -972,6 +973,7 @@ details.op p { font-size: 13px !important; }
 [data-theme="light"] .card img.mark, [data-theme="light"] .ix-card img.mark, [data-theme="light"] .ip-bezel img.mark, [data-theme="light"] .wiz-card img.mark { content: url("brand/xcard-mark-tangerine.svg"); }
 [data-theme="light"] .built-card img[src*="airwallex"] { content: url("brand/airwallex-dark.svg"); }
 [data-theme="light"] .built-card img[src*="visa"] { content: url("brand/visa-dark.svg"); }
+[data-theme="light"] .built-card img[src*="ens.svg"] { content: url("brand/ens-dark.svg"); }
 .theme-toggle { flex: none; width: 34px; height: 34px; display: grid; place-items: center; padding: 0; background: transparent; color: var(--text-2); border: 1px solid var(--line-2); border-radius: 999px; cursor: pointer; }
 .theme-toggle:hover { color: var(--text); border-color: rgb(var(--ink) / 0.3); }
 @media (max-width: 430px) { .nav .pill-sandbox { display: none; } .nav-links { gap: 10px; } }

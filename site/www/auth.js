@@ -1,6 +1,6 @@
 // X Card email sign-in: a modal that asks for an email, mails a 6-digit code
 // (from login@x-card.dev) and trades it for a session token. Shared by the
-// home page (create a demo account), the console and the approval page.
+// home page (create an account), the console and the approval page.
 // The session lives in localStorage, so an approval link opened from the
 // inbox finds you signed in.
 // ?api=http://127.0.0.1:8787 points it at a local Worker.
@@ -51,7 +51,7 @@
       const dlg = el("dialog", { class: "auth", "aria-labelledby": "auth-title" });
       const close = (v) => { if (done) return; done = true; clearInterval(timer); dlg.close(); dlg.remove(); openDialog = null; resolve(v); };
 
-      const title = el("h2", { id: "auth-title", text: o.title || "Create a demo account" });
+      const title = el("h2", { id: "auth-title", text: o.title || "Create an account" });
       const sub = el("p", { class: "auth-sub", text: o.sub || "Enter your email. We'll send a 6-digit code: no password, no wallet." });
       const err = el("div", { class: "err", role: "alert" });
 
@@ -77,9 +77,9 @@
 
       const x = el("button", { class: "auth-x", type: "button", "aria-label": "Close", text: "×", onclick: () => close(null) });
       dlg.append(
-        el("div", { class: "auth-head" }, el("div", { class: "wordmark" }, el("img", { class: "mark", src: "brand/xcard-mark.svg", alt: "", width: "48", height: "48" }), "X Card"), el("div", { class: "pill-sandbox", text: "SANDBOX" }), x),
+        el("div", { class: "auth-head" }, el("div", { class: "wordmark" }, el("img", { class: "mark", src: "brand/xcard-mark.svg", alt: "", width: "48", height: "48" }), "X Card"), el("div", { class: "pill-sandbox", text: "SANDBOX CARDS" }), x),
         title, sub, step1, step2, err,
-        el("p", { class: "auth-fine", text: "Sandbox demo, no real money. We use your email only to sign you in and to send approval requests for cards you approve." }));
+        el("p", { class: "auth-fine", text: "Cards are a sandbox demo, no real money; card programs are paid in real USDC on Base. We use your email only to sign you in and to send approval requests for cards you approve." }));
       dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
       dlg.addEventListener("click", (e) => { if (e.target === dlg) close(null); });
       document.body.append(dlg);
@@ -145,7 +145,7 @@
       resend.addEventListener("click", async () => { try { await send(); } catch (ex) { err.textContent = ex.message; } });
       change.addEventListener("click", () => {
         clearInterval(timer); step2.hidden = true; step1.hidden = false; codeIn.value = ""; err.textContent = "";
-        title.textContent = o.title || "Create a demo account"; sub.textContent = o.sub || "Enter your email. We'll send a 6-digit code: no password, no wallet.";
+        title.textContent = o.title || "Create an account"; sub.textContent = o.sub || "Enter your email. We'll send a 6-digit code: no password, no wallet.";
         emailIn.focus();
       });
     });

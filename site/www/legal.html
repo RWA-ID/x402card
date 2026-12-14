@@ -21,7 +21,7 @@
   <div class="wrap">
     <div class="nav-left">
       <a href="index.html" class="wordmark" style="color:var(--text)" aria-label="X Card home"><img class="mark" src="brand/xcard-mark.svg" alt="" aria-hidden="true" width="48" height="48">X Card</a>
-      <div class="pill-sandbox">SANDBOX</div>
+      <div class="pill-sandbox" title="Card issuing runs on a sandbox: no real money. Paid API calls and card programs are paid in real USDC on Base.">SANDBOX CARDS</div>
     </div>
     <div class="nav-links">
       <a href="index.html" class="hide-sm">Overview</a>
@@ -34,7 +34,7 @@
 <main class="wrap page legal">
   <div class="page-head">
     <div style="display:flex;flex-direction:column;gap:18px">
-      <div class="kicker"><span class="n">→</span><span>Last updated 5 October 2026</span></div>
+      <div class="kicker"><span class="n">→</span><span>Last updated 14 December 2026</span></div>
       <h1>Legal</h1>
     </div>
     <div class="legal-toc">
@@ -46,13 +46,16 @@
 
   <section id="disclaimer" class="legal-sec">
     <h2>Disclaimer</h2>
-    <p class="lead">X Card is an open-source hackathon project running in a sandbox. No real money moves, and nothing here is a financial product.</p>
+    <p class="lead">X Card is an open-source naming and policy layer for payment cards. Cards issued in the console run in a sandbox with no real money. Paid API calls and card-program names are paid in real USDC on Base.</p>
     <ul>
-      <li><b>Sandbox only.</b> Cards, balances, payments and approvals run on a card program's test environment. Amounts shown are not real funds and can't be withdrawn, spent or redeemed.</li>
-      <li><b>Not a card issuer, bank or payment provider.</b> X Card is a naming and policy layer. It doesn't issue cards, hold funds, transmit money or extend credit. Any real card would be issued by a licensed card program under that program's own terms.</li>
+      <li><b>Sandbox cards.</b> Cards, balances, card payments and approvals in the console run on a card issuer's test environment. Amounts shown are not real funds and can't be withdrawn, spent or redeemed.</li>
+      <li><b>Real USDC for paid services.</b> Paid API calls (payee-check, tap-verify, policy-check) and card-program terms are paid over x402 in USDC on Base, to X Card's Safe <span class="mono">0x5A578eDdD28Bac066464BB2462ff052a65103602</span>. The price is stated in each 402 response before you sign. Onchain payments are final: if a paid request settles and then fails on our side, we record it and refund it from the Safe to the paying wallet; otherwise payments aren't refundable.</li>
+      <li><b>Not a card issuer, bank or payment provider.</b> X Card is a naming and policy layer. It doesn't issue cards, take custody of your funds, transmit money or extend credit. Cards are issued by licensed card issuers under their own terms. USDC is issued by Circle, not by X Card, and isn't a bank deposit or insured.</li>
+      <li><b>Digital asset risks.</b> Stablecoins can lose their peg, smart contracts and networks can fail, and blockchain transactions can't be reversed. You're responsible for your wallet, your keys and what you sign.</li>
+      <li><b>Card-program names are leased per term.</b> A program card's name is paid for 3, 6 or 12 months and isn't renewed automatically. When a term ends the card is frozen; after a 14-day grace period its records are unpublished and the name is held for 90 days, then released.</li>
       <li><b>ENS records are public.</b> Names under <span class="mono">xcard.eth</span> or <span class="mono">x402card.eth</span> resolve on Ethereum mainnet, and anyone can read their spend-policy records. They never contain card numbers, CVCs or card IDs.</li>
       <li><b>Not advice.</b> Nothing on this site is financial, legal, tax or security advice.</li>
-      <li><b>No affiliation.</b> X Card isn't affiliated with, endorsed by or sponsored by Airwallex, ENS Labs, Safe, Cloudflare, Visa, Mastercard, Coinbase, Anthropic or any other company mentioned on this site or in its code. Their names and marks belong to their owners and are used only to describe compatibility.</li>
+      <li><b>No affiliation.</b> X Card isn't affiliated with, endorsed by or sponsored by ENS Labs, the ENS DAO, Airwallex, Safe, Cloudflare, Visa, Mastercard, Coinbase, Circle, Anthropic or any other company mentioned on this site or in its code. Their names and marks belong to their owners and are used only to describe compatibility.</li>
       <li><b>Software as is.</b> The code is provided under the MIT License, without warranty. Smart contracts and gateways can have bugs; review the source before relying on it.</li>
     </ul>
   </section>
@@ -94,12 +97,14 @@
     <h2>Terms of use</h2>
     <p class="lead">By using this site, the X Card API or the MCP server, you agree to these terms.</p>
     <ol>
-      <li><b>What this is.</b> A demonstration of a naming and policy layer for AI agent cards, provided for evaluation, testing and development. It runs in a sandbox and may change, reset or go offline at any time without notice.</li>
-      <li><b>No real payments.</b> Don't use the service to make or receive real payments, or connect real card numbers, bank accounts or funds to it.</li>
+      <li><b>What this is.</b> A naming and policy layer for cards held by people, teams and AI agents. Card issuing in the console runs in a sandbox and may change, reset or go offline at any time without notice.</li>
+      <li><b>No real card details.</b> Don't connect real card numbers or bank accounts to the sandbox console.</li>
+      <li><b>Paid services.</b> Paid API calls and card-program terms are paid in USDC on Base at the price stated in each 402 response. By signing a payment you accept that price. Payments are final, except that a paid request that settles and then fails on our side is refunded to the paying wallet. Card-program terms don't renew automatically.</li>
+      <li><b>Eligibility.</b> Don't use the service if you're barred from it by sanctions or by the law where you are. You're responsible for any taxes on your use of the service.</li>
       <li><b>Acceptable use.</b> Don't attack, overload or scrape the service; try to get around authentication, token scopes or spend policies; impersonate others; or use it for anything unlawful. We may revoke tokens or remove names that are misused.</li>
       <li><b>Tokens.</b> You're responsible for keeping admin and agent tokens secret. Anyone holding a token can act within its scope.</li>
       <li><b>Names.</b> Names under <span class="mono">xcard.eth</span> or <span class="mono">x402card.eth</span> are subnames controlled by the project. Using one doesn't give you ownership of it, and names may be reassigned or removed.</li>
-      <li><b>Open source.</b> The code is licensed under the <a href="https://github.com/RWA-ID/x402card/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>. These terms cover the hosted demo, not your own deployments of the code.</li>
+      <li><b>Open source.</b> The code is licensed under the <a href="https://github.com/RWA-ID/x402card/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>. These terms cover the hosted service, not your own deployments of the code.</li>
       <li><b>No warranty.</b> The service is provided "as is" and "as available", without warranties of any kind, express or implied, including fitness for a particular purpose and non-infringement.</li>
       <li><b>Limitation of liability.</b> To the fullest extent the law allows, the project and its contributors aren't liable for any indirect, incidental, special, consequential or punitive damages, or for any loss of data, funds or profits, arising from your use of the service.</li>
       <li><b>Third parties.</b> Gateways, RPC providers, card programs, wallets and other third-party services are governed by their own terms.</li>
