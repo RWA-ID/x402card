@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>X Card: company cards you run by name</title>
-<meta name="description" content="X Card gives every company card, held by an employee, a team or an AI agent, a name with its spend policy on it. Issue, fund, limit and freeze cards by name from your AI app; requests over the limits go to a manager by email. Sandbox demo, no real money.">
+<meta name="description" content="X Card gives every company card, held by an employee, a team or an AI agent, a name with its spend policy on it. Issue, fund, limit and freeze cards by name from your AI app; requests over the limits go to a manager by email.">
 <meta name="theme-color" content="#0a0b0d">
 <script src="theme.js"></script>
 <meta property="og:title" content="X Card: company cards you run by name">
@@ -32,7 +32,6 @@
   <div class="wrap">
     <div class="nav-left">
       <div class="wordmark"><img class="mark" src="brand/xcard-mark.svg" alt="" aria-hidden="true" width="48" height="48">X Card</div>
-      <div class="pill-sandbox" title="Card issuing runs on a sandbox: no real money. Paid API calls and card programs are paid in real USDC on Base.">SANDBOX CARDS</div>
     </div>
     <div class="nav-links">
       <a href="#manage" class="hide-sm">How it works</a>
@@ -191,7 +190,7 @@
           </div>
         </div>
       </div>
-      <div class="ip-caption"><span>Simulated MCP App views · sandbox data</span><button type="button" class="replay ip-replay" data-ip-replay>↻ replay</button></div>
+      <div class="ip-caption"><span>Simulated MCP App views · sample data</span><button type="button" class="replay ip-replay" data-ip-replay>↻ replay</button></div>
     </div>
   </div>
 </section>
@@ -213,7 +212,7 @@
       <div class="use"><div class="use-k mono">offsite-lisbon.acme.eth</div><h3>Events and per diems</h3><p>A daily limit for each attendee during the event, and nothing after it.</p></div>
       <div class="use"><div class="use-k mono">lab-7.grants.uni.eth</div><h3>Grants and stipends</h3><p>Research grants, scholarships, allowances. Every rule is a public record anyone can audit, every top-up names who approved it.</p></div>
     </div>
-    <p class="built-note">In the sandbox, a company’s cards live under <span class="mono">xcard.eth</span>, as <span class="mono">maria.acme.xcard.eth</span>. Issuing under a company’s own ENS name, such as <span class="mono">maria.acme.eth</span>, isn’t built yet.</p>
+    <p class="built-note">A company’s cards live under <span class="mono">xcard.eth</span>, as <span class="mono">maria.acme.xcard.eth</span> or <span class="mono">maria.xcard.eth</span>. Issuing under a company’s own ENS name, such as <span class="mono">maria.acme.eth</span>, isn’t built yet.</p>
   </div>
 </section>
 
@@ -475,7 +474,7 @@
       <div class="kicker"><span class="live-dot sample" data-live-dot></span><span data-live-label>Sample stream</span></div>
       <h2>Every agent, every payment, by name.</h2>
       <p class="body">One feed across every card your company issued. Blocks and declines carry their rule, holds wait for a human, freezes show up the moment they happen.</p>
-      <p class="body" data-feed-note style="font-size:13px;color:var(--dim)">Showing sample events. Real sandbox events appear here as agents use their cards.</p>
+      <p class="body" data-feed-note style="font-size:13px;color:var(--dim)">Showing sample events. Live policy events appear here as agents use their cards.</p>
     </div>
     <div class="feed-panel"><div data-feed></div></div>
   </div>
@@ -521,7 +520,7 @@ claude mcp add --transport http xcard \
         <ul class="try-list">
           <li>“Issue a card for my research agent, $50 a transaction and $500 a month.”</li>
           <li>“Show my cards and what each one spent.”</li>
-          <li>“Pay shop.xcard.eth $1 for the demo order.”</li>
+          <li>“Pay shop.xcard.eth $1 for my order.”</li>
           <li>“Ask for $300 more for the dataset license.”</li>
           <li>“Lower the monthly limit to $200.”</li>
           <li>“Freeze this card.”</li>
@@ -563,7 +562,7 @@ claude mcp add --transport http xcard \
           <li><b>Approvals kept separate</b><span>Each card has its own approver. Operators see a request but can’t decide it, so whoever issues a card can’t also sign off its spending.</span></li>
           <li><b>Limits set per company</b><span>Starts at $500 a transaction, $2,000 a day, $5,000 a month and 50 cards, adjustable on request. Every card’s limits are public ENS records, so use role names where you’d rather not publish a person’s.</span></li>
         </ul>
-        <p class="access-note">Sandbox: cards and charges run on the Airwallex sandbox, with no real money.</p>
+        <p class="access-note">Card numbers come from the card issuer your company connects. X Card adds the names, policies and approvals, and never holds your funds.</p>
       </div>
       <div class="access-card">
         <div class="k">Request company access</div>
@@ -626,8 +625,8 @@ claude mcp add --transport http xcard \
   <div class="wrap" style="padding-top:clamp(72px,12vh,140px);padding-bottom:clamp(48px,8vh,96px);display:flex;flex-direction:column;gap:36px">
     <div class="section-copy" style="max-width:640px">
       <div class="kicker"><span class="n">→</span><span>Under the hood</span></div>
-      <h2>Real names. Real resolver. Sandbox money.</h2>
-      <p class="body"><span class="mono" style="color:var(--text)">*.xcard.eth</span> and <span class="mono" style="color:var(--text)">*.x402card.eth</span> resolve on Ethereum mainnet through an ENSIP-10 offchain resolver. The cards come from a card program behind one adapter interface; this demo uses the Airwallex sandbox. Agents connect over MCP and never see a card number or an API key.</p>
+      <h2>Real names. Real resolver. Your cards.</h2>
+      <p class="body"><span class="mono" style="color:var(--text)">*.xcard.eth</span> and <span class="mono" style="color:var(--text)">*.x402card.eth</span> resolve on Ethereum mainnet through an ENSIP-10 offchain resolver. The cards come from the card issuer you connect, behind one adapter interface. Agents connect over MCP and never see a card number or an API key.</p>
     </div>
     <div class="hood-grid">
       <div class="hood-card">
@@ -702,7 +701,7 @@ claude mcp add --transport http xcard \
   <div class="wrap cta-wrap">
     <div class="cta">
       <h2>Give every card a name, not a number.</h2>
-      <p>Make a demo account with your email, issue your first card in a minute, and run it from your AI app. Sandbox money, open source, MIT licensed.</p>
+      <p>Create an account with your email, issue your first card in a minute, and run it from your AI app. Open source, MIT licensed.</p>
       <div class="hero-btns" style="justify-content:center">
         <button class="btn-primary" data-signup>Create an account</button>
         <a class="btn-ghost" href="https://github.com/RWA-ID/x402card" target="_blank" rel="noopener">Read the docs on GitHub</a>
@@ -725,7 +724,7 @@ claude mcp add --transport http xcard \
       <a href="legal.html#disclaimer">Disclaimer</a>
       <a href="legal.html#privacy">Privacy</a>
       <a href="legal.html#terms">Terms</a>
-      <span>Sandbox demo, no real money.</span>
+      <span>Open source, MIT licensed.</span>
     </div>
   </div>
 </footer>

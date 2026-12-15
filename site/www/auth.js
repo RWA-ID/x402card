@@ -106,9 +106,9 @@
 
       const x = el("button", { class: "auth-x", type: "button", "aria-label": "Close", text: "×", onclick: () => close(null) });
       dlg.append(
-        el("div", { class: "auth-head" }, el("div", { class: "wordmark" }, el("img", { class: "mark", src: "brand/xcard-mark.svg", alt: "", width: "48", height: "48" }), "X Card"), el("div", { class: "pill-sandbox", text: "SANDBOX CARDS" }), x),
+        el("div", { class: "auth-head" }, el("div", { class: "wordmark" }, el("img", { class: "mark", src: "brand/xcard-mark.svg", alt: "", width: "48", height: "48" }), "X Card"), x),
         title, sub, step1, step2, err,
-        el("p", { class: "auth-fine", text: "Cards are a sandbox demo, no real money; card programs are paid in real USDC on Base. We use your email only to sign you in and to send approval requests for cards you approve." }));
+        el("p", { class: "auth-fine", text: "We use your email only to sign you in and to send approval requests for cards you approve. Paid plans are billed by Stripe; card programs are paid in USDC on Base." }));
       dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
       dlg.addEventListener("click", (e) => { if (e.target === dlg) close(null); });
       document.body.append(dlg);
