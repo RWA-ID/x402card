@@ -17,7 +17,12 @@ const controls = (perTx: number, mcc: string[] = ["5734"]): AuthorizationControl
   allowed_merchant_categories: mcc,
 });
 
-export function issuerConformance(name: string, make: () => Issuer | Promise<Issuer>, opts: { simulate?: boolean } = {}) {
+/**
+ * simulate: the adapter can place sandbox charges. mcc: false when the issuer can't
+ * enforce a merchant-category allow-list (or simulate a category), as at Marqeta:
+ * there the category check is X Card's pre-check only, so it's not asserted here.
+ */
+export function issuerConformance(name: string, make: () => Issuer | Promise<Issuer>, opts: { simulate?: boolean; mcc?: boolean } = {}) {
   const fresh = async () => {
     const issuer = await make();
     const holder = await issuer.createCardholder(`conformance+${crypto.randomUUID().slice(0, 8)}@example.com`);
@@ -70,7 +75,7 @@ export function issuerConformance(name: string, make: () => Issuer | Promise<Iss
       const { cardId } = await issuer.createCard({ cardholderId: holder.cardholderId, nickName: "enforce", controls: controls(25, ["5734"]), requestId: crypto.randomUUID() });
       assert.equal((await issuer.simulateCharge(cardId, { amount: 5, currency: "USD", mcc: "5734", merchant: "Conformance" })).approved, true);
       assert.equal((await issuer.simulateCharge(cardId, { amount: 50, currency: "USD", mcc: "5734", merchant: "Conformance" })).approved, false, "over the per-tx limit");
-      assert.equal((await issuer.simulateCharge(cardId, { amount: 5, currency: "USD", mcc: "5812", merchant: "Conformance" })).approved, false, "a category not allowed");
+      if (opts.mcc !== false) assert.equal((await issuer.simulateCharge(cardId, { amount: 5, currency: "USD", mcc: "5812", merchant: "Conformance" })).approved, false, "a category not allowed");
       await issuer.updateCard(cardId, { status: "INACTIVE" });
       assert.equal((await issuer.simulateCharge(cardId, { amount: 5, currency: "USD", mcc: "5734", merchant: "Conformance" })).approved, false, "frozen");
     });

@@ -1085,9 +1085,30 @@ dialog.welcome p { margin: 0; color: var(--muted); font-size: 14.5px; line-heigh
 
 
 /* Card issuer (a company's own account) */
-.issuer-form { display: flex; flex-direction: column; gap: 12px; }
-.issuer-row { display: flex; gap: 10px; flex-wrap: wrap; }
-.issuer-row select, .issuer-field input { font: inherit; font-size: 14px; color: var(--text); background: rgb(var(--ink) / 0.03); border: 1px solid rgb(var(--ink) / 0.12); border-radius: 10px; padding: 9px 12px; min-width: 0; }
+.issuer-form { display: flex; flex-direction: column; gap: 14px; }
+.issuer-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+.issuer-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; min-width: 108px; padding: 0 16px; border-radius: 999px; background: rgb(var(--ink) / 0.03); border: 1px solid rgb(var(--ink) / 0.1); color: var(--text-2); cursor: pointer; transition: border-color .2s, background .2s, box-shadow .2s, opacity .2s; }
+.issuer-pill:hover:not(:disabled) { border-color: rgb(var(--ink) / 0.25); }
+.issuer-pill[aria-checked="true"] { border-color: oklch(var(--accent-lch) / 0.8); background: var(--accent-soft); box-shadow: 0 0 0 3px oklch(var(--accent-lch) / 0.14); }
+.issuer-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.issuer-pill:disabled { cursor: default; opacity: 0.35; }
+.issuer-pill.is-soon .issuer-logo { opacity: 0.55; }
+.issuer-pill.is-soon[aria-checked="true"] .issuer-logo { opacity: 0.85; }
+.issuer-pill-text { font-family: var(--mono); font-size: 12.5px; }
+.issuer-tag { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); border: 1px solid rgb(var(--ink) / 0.12); border-radius: 999px; padding: 1px 6px; }
+.issuer-logo { display: block; width: auto; user-select: none; pointer-events: none; }
+.logo-airwallex { height: 16px; } .logo-lithic { height: 13px; } .logo-stripe { height: 20px; } .logo-marqeta { height: 12px; }
+.issuer-env-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.issuer-env-seg { min-width: 200px; }
+.issuer-soon a, .issuer-now a { color: var(--accent-tag); }
+.issuer-now-head { display: flex; align-items: center; gap: 10px; }
+.issuer-now-head .pill-live { margin-left: 0; }
+.issuer-now-head .issuer-logo { height: 20px; } .issuer-now-head .logo-lithic { height: 16px; } .issuer-now-head .logo-marqeta { height: 15px; } .issuer-now-head .logo-stripe { height: 26px; }
+[data-theme="light"] .issuer-logo.logo-airwallex { content: url("brand/airwallex-dark.svg"); }
+[data-theme="light"] .issuer-logo.logo-lithic { content: url("brand/lithic-dark.svg"); }
+[data-theme="light"] .issuer-logo.logo-stripe { content: url("brand/stripe-dark.svg"); }
+[data-theme="light"] .issuer-logo.logo-marqeta { content: url("brand/marqeta-dark.svg"); }
+.issuer-field input { font: inherit; font-size: 14px; color: var(--text); background: rgb(var(--ink) / 0.03); border: 1px solid rgb(var(--ink) / 0.12); border-radius: 10px; padding: 9px 12px; min-width: 0; }
 .issuer-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
 .issuer-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
 .issuer-now { display: flex; flex-direction: column; gap: 8px; }

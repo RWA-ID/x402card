@@ -7,7 +7,7 @@
 // KV: conn:<org slug> -> StoredConnection; itok:<connection id> -> that connection's cached issuer token
 import type { Issuer } from "../service.ts";
 import type { Store } from "../store.ts";
-import { ADAPTERS, type Capability, type Environment, type IssuerAdapter } from "./registry.ts";
+import { ADAPTERS, type Capability, type Environment, type IssuerAdapter, fieldsFor } from "./registry.ts";
 
 export interface StoredConnection {
   id: string;
@@ -90,7 +90,7 @@ export class Connections {
     if (!adapter.environments.includes(env)) throw new ConnectionError("bad_input", `environment: ${adapter.environments.join(" or ")}`);
     const c = input.credentials as Record<string, unknown> | undefined;
     const creds: Record<string, string> = {};
-    for (const f of adapter.fields) {
+    for (const f of fieldsFor(adapter, env)) {
       const v = c?.[f.key];
       if (typeof v !== "string" || !v.trim() || v.length > 512) throw new ConnectionError("bad_input", `credentials.${f.key} (${f.label}) is required`);
       creds[f.key] = v.trim();

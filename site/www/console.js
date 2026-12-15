@@ -514,6 +514,15 @@
   // Credentials go straight to the API, which checks them with the issuer and stores them
   // encrypted; nothing here keeps them, and no API ever returns them.
   let issuerConn = null;
+  // Shown as pills; whether each can connect comes from /v1/issuers, so a new adapter lights its pill up.
+  // Logos: brand/<id>.svg on dark, brand/<id>-dark.svg on ivory (swapped in styles.css).
+  const ISSUER_PILLS = [
+    { id: "airwallex", name: "Airwallex", logo: "airwallex" },
+    { id: "lithic", name: "Lithic", logo: "lithic" },
+    { id: "stripe", name: "Stripe", logo: "stripe" },
+    { id: "marqeta", name: "Marqeta", logo: "marqeta" },
+    { id: "custom", name: "Custom" },
+  ];
   async function loadIssuer() {
     const body = $("[data-issuer-body]");
     let st, list;
@@ -522,32 +531,70 @@
     issuerConn = st.connection;
     syncExisting();
     const err = el("p", { class: "claim-err", role: "alert" });
-    $("[data-issuer-count]").textContent = issuerConn ? `${issuerConn.issuer_name} · ${issuerConn.environment}` : "not connected";
+    $("[data-issuer-count]").textContent = issuerConn ? `${issuerConn.issuer_name} · ${issuerConn.environment === "production" ? "live" : "sandbox"}` : "not connected";
     const form = (replacing) => {
       const issuers = list.issuers;
-      const pick = el("select", { "aria-label": "Issuer" }, ...issuers.map((i) => el("option", { value: i.id, text: i.name })));
-      if (replacing) { pick.value = issuerConn.issuer; pick.disabled = true; }
-      const envSel = el("select", { "aria-label": "Environment" });
+      const live = (id) => issuers.find((i) => i.id === id);
+      // Every pill is shown; only the ones the API has an adapter for can connect.
+      const shown = [...ISSUER_PILLS.filter((p) => p.id !== "custom"), ...issuers.filter((i) => !ISSUER_PILLS.some((p) => p.id === i.id)).map((i) => ({ id: i.id, name: i.name })), ISSUER_PILLS.find((p) => p.id === "custom")];
+      let picked = replacing ? issuerConn.issuer : (shown.find((p) => live(p.id)) ?? shown[0]).id;
+      let env = replacing ? issuerConn.environment : "sandbox";
+      const pills = el("div", { class: "issuer-pills", role: "radiogroup", "aria-label": "Card issuer" });
+      const seg = el("div", { class: "ix-seg issuer-env-seg", role: "radiogroup", "aria-label": "Environment" });
+      const segInd = el("div", { class: "ix-seg-ind" });
+      const envNote = el("p", { class: "ix-hint" });
       const fields = el("div", { class: "issuer-fields" });
-      const draw = () => {
-        const a = issuers.find((i) => i.id === pick.value);
-        envSel.replaceChildren(...a.environments.map((e) => el("option", { value: e, text: e === "production" ? "Production (live cards)" : "Sandbox (test cards)" })));
-        if (replacing) envSel.value = issuerConn.environment;
-        fields.replaceChildren(...a.fields.map((f) => el("label", { class: "issuer-field" }, el("span", { text: f.label }), el("input", { "data-key": f.key, type: "password", autocomplete: "off", spellcheck: "false", maxlength: "512" }))));
-      };
-      pick.addEventListener("change", draw); draw();
+      const soon = el("p", { class: "batch-help issuer-soon" });
       const go = el("button", { class: "btn-primary", type: "submit", text: replacing ? "Replace keys" : "Connect" });
+      const keysBlock = el("div", { class: "issuer-keys" }, fields,
+        el("p", { class: "batch-help", text: "X Card checks the keys with your issuer before saving them, stores them encrypted, and never shows them again. Use a key limited to card issuing." }));
+      const draw = () => {
+        const a = live(picked);
+        const p = shown.find((x) => x.id === picked);
+        pills.replaceChildren(...shown.map((s) => {
+          const ok = !!live(s.id);
+          const b = el("button", { type: "button", role: "radio", class: "issuer-pill" + (ok ? "" : " is-soon"), "aria-checked": String(s.id === picked), "aria-label": s.name + (ok ? "" : s.id === "custom" ? "" : " (not available yet)"), title: s.name, onclick: () => { picked = s.id; err.textContent = ""; draw(); } },
+            s.logo ? el("img", { src: `brand/${s.logo}.svg`, alt: "", class: `issuer-logo logo-${s.id}`, draggable: "false" }) : el("span", { class: "issuer-pill-text", text: s.id === "custom" ? "+ Custom" : s.name }),
+            !ok && s.id !== "custom" ? el("span", { class: "issuer-tag", text: "soon" }) : null);
+          if (replacing && s.id !== picked) b.disabled = true;
+          return b;
+        }));
+        if (a) {
+          if (!a.environments.includes(env)) env = a.environments[0];
+          seg.replaceChildren(segInd, ...["sandbox", "production"].filter((e) => a.environments.includes(e)).map((e) =>
+            el("button", { type: "button", role: "radio", "aria-checked": String(e === env), text: e === "production" ? "Live" : "Sandbox", onclick: () => { env = e; draw(); } })));
+          segInd.classList.toggle("r", env === "production");
+          seg.style.gridTemplateColumns = `repeat(${a.environments.length}, minmax(0,1fr))`;
+          segInd.style.width = `calc((100% - 6px) / ${a.environments.length})`;
+          envNote.textContent = env === "production" ? "Live keys: cards spend real money from your issuer account." : "Sandbox keys: test cards, no real money.";
+          envNote.className = "ix-hint" + (env === "production" ? " ok" : "");
+          const keep = Object.fromEntries([...fields.querySelectorAll("input")].map((i) => [i.dataset.key, i.value]));
+          fields.replaceChildren(...a.fields.filter((f) => !f.environments || f.environments.includes(env)).map((f) => el("label", { class: "issuer-field" }, el("span", { text: `${a.name} ${f.label}` }),
+            // A host isn't a secret: shown as typed. Keys and tokens stay masked.
+            el("input", { "data-key": f.key, type: f.key === "api_host" ? "text" : "password", autocomplete: "off", spellcheck: "false", maxlength: "512", value: keep[f.key] ?? "", ...(f.hint ? { placeholder: f.hint } : {}) }))));
+        } else {
+          const ask = `mailto:hello@x-card.dev?subject=${encodeURIComponent(`Issuer: ${picked === "custom" ? "custom" : p.name}`)}`;
+          soon.replaceChildren(...(picked === "custom"
+            ? ["Use another card issuer, or your own processor? Tell us which one at ", el("a", { href: ask + "&body=" + encodeURIComponent("Our issuer or processor is: "), text: "hello@x-card.dev" }), " and we'll add a connector for it."]
+            : [`X Card can't connect to ${p.name} yet. `, el("a", { href: ask, text: "Tell us you need it" }), " and we'll prioritize it."]));
+        }
+        for (const n of [seg, envNote, keysBlock, go]) n.hidden = !a;
+        soon.hidden = !!a;
+      };
+      draw();
       const f = el("form", { class: "issuer-form", novalidate: true },
-        el("div", { class: "issuer-row" }, pick, envSel), fields,
-        el("p", { class: "batch-help", text: "X Card checks the keys with your issuer before saving them, stores them encrypted, and never shows them again. Use a key limited to card issuing." }),
+        pills,
+        el("div", { class: "issuer-env-row" }, seg, envNote),
+        keysBlock, soon,
         el("div", { class: "batch-actions" }, go, replacing ? el("button", { class: "btn-ghost", type: "button", text: "Cancel", onclick: () => loadIssuer() }) : null), err);
       f.addEventListener("submit", async (e) => {
         e.preventDefault();
+        if (!live(picked)) return;
         const credentials = Object.fromEntries([...fields.querySelectorAll("input")].map((i) => [i.dataset.key, i.value.trim()]));
         if (Object.values(credentials).some((v) => !v)) { err.textContent = "Fill in every key."; return; }
         go.disabled = true; go.textContent = "Checking with your issuer…"; err.textContent = "";
         try {
-          await api("/v1/org/issuer", { method: "PUT", body: JSON.stringify({ issuer: pick.value, environment: envSel.value, credentials }) });
+          await api("/v1/org/issuer", { method: "PUT", body: JSON.stringify({ issuer: picked, environment: env, credentials }) });
           fields.querySelectorAll("input").forEach((i) => (i.value = ""));
           loadIssuer();
         } catch (x) { err.textContent = x.message; go.disabled = false; go.textContent = replacing ? "Replace keys" : "Connect"; }
@@ -564,7 +611,11 @@
     const caps = (list.issuers.find((i) => i.id === c.issuer)?.capabilities?.[c.environment] ?? c.capabilities).map((k) => list.capabilities?.[k] ?? k);
     body.replaceChildren(
       el("div", { class: "issuer-now" },
-        el("div", {}, el("b", { text: c.issuer_name }), el("span", { class: "mono issuer-env", text: c.environment === "production" ? " · live" : " · sandbox" })),
+        el("div", { class: "issuer-now-head" },
+          ISSUER_PILLS.find((p) => p.id === c.issuer)?.logo
+            ? el("img", { src: `brand/${ISSUER_PILLS.find((p) => p.id === c.issuer).logo}.svg`, alt: c.issuer_name, class: `issuer-logo logo-${c.issuer}` })
+            : el("b", { text: c.issuer_name }),
+          el("span", { class: "pill-sandbox" + (c.environment === "production" ? " pill-live" : ""), text: c.environment === "production" ? "LIVE" : "SANDBOX" })),
         el("p", { class: "batch-help", text: `Connected by ${c.connected_by} on ${new Date(c.connected_at).toLocaleDateString()}. New cards are issued here, and existing ones can be linked by their card ID.` }),
         caps.length ? el("ul", { class: "issuer-caps" }, ...caps.map((t) => el("li", { text: t }))) : null),
       el("div", { class: "batch-actions" },
