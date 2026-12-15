@@ -948,7 +948,7 @@
 
     const nsGroup = radioGroup("[data-ns-switch] [data-ns]", "ns", (v) => {
       ns = v;
-      segInd.classList.toggle("r", v === "x402card.eth");
+      segInd.classList.toggle("r", v === document.querySelectorAll("[data-ns-switch] [data-ns]")[1]?.dataset.ns);
       if (!isAccount()) { try { localStorage.setItem(NS_KEY, v); } catch { /* private mode */ } }
       edited(); checkName();
     });
@@ -966,11 +966,13 @@
     // Pasting a full name picks its namespace.
     const label = () => {
       let v = labelIn.value.trim().toLowerCase();
-      for (const p of [...(me?.org ? [`${me.org.slug}.xcard.eth`] : isAccount() ? ["demo.xcard.eth"] : []), "xcard.eth", "x402card.eth"]) {
+      // A pasted demo name means the default namespace; a full name picks its own (a company: theirs or xcard.eth).
+      for (const p of [...(me?.org ? [`${me.org.slug}.xcard.eth`] : []), ...(isAccount() ? ["demo.xcard.eth"] : []), "xcard.eth", ...(isAccount() ? [] : ["x402card.eth"])]) {
         if (!v.endsWith("." + p)) continue;
         v = v.slice(0, -(p.length + 1));
         labelIn.value = v;
-        if (!isAccount() && ns !== p) nsGroup.set(p);
+        const pick = p === "demo.xcard.eth" ? (me?.org ? `${me.org.slug}.xcard.eth` : "xcard.eth") : p;
+        if (!$("[data-ns-switch]").hidden && ns !== pick) nsGroup.set(pick);
         break;
       }
       return v;
@@ -1145,12 +1147,20 @@
 
     return function configure() {
       const account = isAccount();
-      // Demo accounts issue under demo.xcard.eth within the demo caps; the operator picks the namespace.
-      $("[data-ns-switch]").hidden = account;
-      $("[data-ns-fixed]").hidden = !account;
+      // A person's cards are word.xcard.eth. A company's operator picks: word.<company>.xcard.eth or word.xcard.eth.
+      // The admin picks between the two parents.
+      const company = account && me?.org ? `${me.org.slug}.xcard.eth` : null;
+      const [nsA, nsB] = document.querySelectorAll("[data-ns-switch] [data-ns]");
+      [[nsA, company ?? "xcard.eth"], [nsB, company ? "xcard.eth" : "x402card.eth"]].forEach(([b, v]) => { b.dataset.ns = v; b.textContent = "." + v; });
+      $("[data-ns-switch]").hidden = account && !company;
+      $("[data-ns-fixed]").hidden = !(account && !company);
       const capEl = $("[data-caps]");
       capEl.hidden = !account;
-      if (account && caps) capEl.textContent = `${me?.org ? me.org.name : "Demo"} limits: up to ${money(caps.tx)} per transaction, ${money(caps.daily)} a day, ${money(caps.monthly)} a month, USD.${me?.org ? "" : " Demo cards read maria.demo.xcard.eth; a single name like acme.xcard.eth comes with company access."}`;
+      const cap = (n) => (n >= 1e8 ? "no cap" : money(n));
+      const capText = caps && caps.tx >= 1e8 && caps.daily >= 1e8 && caps.monthly >= 1e8
+        ? `${me?.org ? me.org.name : "Your"} cards have no company cap: each card's policy sets its limits, in USD.`
+        : caps ? `${me?.org ? me.org.name : "Your"} limits: up to ${cap(caps.tx)} per transaction, ${cap(caps.daily)} a day, ${cap(caps.monthly)} a month, USD.` : "";
+      if (account && caps) capEl.textContent = `${capText} ${company ? `Name a card under ${company}, or pick a .xcard.eth name: those are first come, first served.` : "Names are first come, first served; company, merchant and card-program names stay theirs."}`;
       const maxes = account && caps ? { limit_tx: caps.tx, limit_daily: caps.daily, limit_monthly: caps.monthly } : { limit_tx: 1000, limit_daily: 5000, limit_monthly: 20000 };
       const defaults = { limit_tx: 100, limit_daily: 500, limit_monthly: 2000 };
       for (const k of KEYS) {
@@ -1173,10 +1183,10 @@
         const guess = me.email.split("@")[0].toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
         if (guess && LABEL_RE.test(guess)) labelIn.value = guess;
       }
-      nsGroup.set(saved);
-      // An operator's cards are under the company's namespace, a demo account's under demo.xcard.eth.
-      if (account) {
-        ns = me.org ? `${me.org.slug}.xcard.eth` : "demo.xcard.eth";
+      nsGroup.set(company ?? saved);
+      // A person's cards are under xcard.eth, with no choice to make.
+      if (account && !company) {
+        ns = "xcard.eth";
         $("[data-ns-fixed]").textContent = `.${ns}`;
         edited();
       }

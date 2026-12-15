@@ -2,7 +2,7 @@
 // Auth: Bearer token. The admin token can do everything; each issued card
 // gets an agent token that only works for its own name. Agents never see
 // card numbers, Airwallex IDs or keys.
-import { CardService, DEMO_CARDS, DEMO_NAMESPACE, ServiceError, TEST_CARDS, cardWord, describeError, fullName, normalizeLabel } from "./service.ts";
+import { CardService, DEMO_CARDS, ServiceError, TEST_CARDS, cardNamespace, describeError, fullName, normalizeLabel } from "./service.ts";
 import type { Store } from "./store.ts";
 import type { TextRecords } from "@xcard/core";
 import { UI_MIME, approvalResource } from "./ui/approval.ts";
@@ -49,11 +49,11 @@ export const TOOLS = [
     _meta: issueUi,
     title: "Issue an agent card",
     description:
-      "Issue a virtual card with a spend policy published as ENS text records. Signed in (email or wallet): call it with no arguments, or with a suggested name and policy, and the person fills in the form in the chat and submits it: the limits, merchant categories, payee check and the approver (an email, a wallet or an ENS name; by default themselves). Signed in by email they name the card (<name>.xcard.eth; caps $500/transaction, $2,000/day, $5,000/month, USD, 5 cards); by wallet they get the next free testN.xcard.eth (caps $50/transaction, $200/day, $500/month, USD, 3 cards). An org's operator issues for the company within its caps, sees all its cards, and can name a holder: the person the card is for, who claims it by email and gets its agent token. Never set submit yourself. The issued card in the chat shows the person an agent token, once, for an autonomous agent to use this card; it isn't in your result. Operator (admin token): pass name and policy; returns an agent token scoped to the card (shown once).",
+      "Issue a virtual card with a spend policy published as ENS text records. Signed in (email or wallet): call it with no arguments, or with a suggested name and policy, and the person fills in the form in the chat and submits it: the limits, merchant categories, payee check and the approver (an email, a wallet or an ENS name; by default themselves). Signed in by email they name the card (<name>.xcard.eth, first come first served; caps $500/transaction, $2,000/day, $5,000/month, USD, 5 cards); by wallet they get the next free testN.xcard.eth (caps $50/transaction, $200/day, $500/month, USD, 3 cards). An org's operator issues for the company within its caps (named <name>.<company>.xcard.eth, or <name>.xcard.eth if they ask for it in full), sees all its cards, and can name a holder: the person the card is for, who claims it by email and gets its agent token. Never set submit yourself. The issued card in the chat shows the person an agent token, once, for an autonomous agent to use this card; it isn't in your result. Operator (admin token): pass name and policy; returns an agent token scoped to the card (shown once).",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "Label or full name, e.g. maria (email sign-in and operator; a wallet sign-in gets testN)" },
+        name: { type: "string", description: "Label or full name, e.g. maria → maria.xcard.eth for a person. A company's operator: maria → maria.<company>.xcard.eth, or pass maria.xcard.eth for a top-level name. A wallet sign-in gets testN." },
         policy: {
           type: "object",
           properties: {
@@ -328,14 +328,15 @@ export class McpServer {
         const { email, address } = this.caller;
         // An org's operator issues for the company, within its caps; anyone else gets a demo or test card.
         const org = email ? await this.store.orgOf(email) : null;
-        const me = email ? { email, ...(org ? { org: org.name, parent: `${org.slug}.${DEMO_CARDS.parent}` } : { parent: DEMO_NAMESPACE }) } : { address };
+        // A company's operator may also name a card at the top level (word.xcard.eth).
+        const me = email ? { email, ...(org ? { org: org.name, parent: `${org.slug}.${DEMO_CARDS.parent}`, parents: [`${org.slug}.${DEMO_CARDS.parent}`, DEMO_CARDS.parent] } : { parent: DEMO_CARDS.parent }) } : { address };
         // The form shows first; the person submits it (submit: true) from the chat.
         if (a.submit !== true) {
           return {
             decision: "form",
             caps: org?.caps ?? (email ? DEMO_CARDS : TEST_CARDS),
             me,
-            defaults: { ...TEST_DEFAULTS, ...pickPolicy(a.policy), ...(org && optStr(a.holder) ? { holder: optStr(a.holder) } : {}), ...(email && typeof a.name === "string" ? { name: cardWord(a.name, org ? `${org.slug}.${DEMO_CARDS.parent}` : DEMO_NAMESPACE) } : {}) },
+            defaults: { ...TEST_DEFAULTS, ...pickPolicy(a.policy), ...(org && optStr(a.holder) ? { holder: optStr(a.holder) } : {}), ...(email && typeof a.name === "string" ? { name: cardNamespace(a.name, org?.slug).word } : {}) },
           };
         }
         const picked = pickPolicy(a.policy);

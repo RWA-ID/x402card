@@ -80,7 +80,7 @@ test("v1: keys come from a session, are shown once, and act as that person", asy
   const issued = await call("POST", "/v1/cards", { name: "builder", policy: { limit_tx: 40 } }, key);
   assert.equal(issued.status, 201, JSON.stringify(issued.body));
   const name: string = issued.body.card.name;
-  assert.equal(name, "builder.demo.xcard.eth");
+  assert.equal(name, "builder.xcard.eth");
   assert.match(issued.body.agent_token, /^x4c_/, "REST returns the new card's agent token to its issuer");
   assert.equal(issued.body.note, undefined);
 

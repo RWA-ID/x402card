@@ -47,7 +47,7 @@ import { MerchantError, Merchants, liveProbe } from "./merchants.ts";
 import { Connections } from "./issuers/connections.ts";
 import { x402Config } from "./x402.ts";
 import { AttachedIssuer, ProgramError, Programs } from "./programs.ts";
-import { AirwallexIssuer, CardService, DEMO_CARDS, DEMO_NAMESPACE, ORG_DEFAULT_CAPS, ServiceError, cardWord, describeError, fullName, labelOfKey, normalizeLabel } from "./service.ts";
+import { AirwallexIssuer, CardService, DEMO_CARDS, ORG_DEFAULT_CAPS, ServiceError, cardNamespace, describeError, fullName, labelOfKey, normalizeLabel, topLevelTaken } from "./service.ts";
 import { Store } from "./store.ts";
 import { advanceBatch, advanceRunning, batchFor, batchView, previewBatch, startBatch } from "./batch.ts";
 import { FakeIssuer } from "./testing.ts";
@@ -637,8 +637,9 @@ async function nameStatus(store: Store, name: string): Promise<{ name: string; a
   }
   if (RESERVED_LABELS.has(labelOfKey(key)) || RESERVED_KEYS.has(key)) return { name: full, available: false, reason: `${full} is reserved.` };
   if (await store.getCard(key)) return { name: full, available: false, reason: `${full} already has a card.` };
-  if (key.split(".").length === 3 && key.endsWith(`.${DEMO_CARDS.parent}`) && ((await store.getOrg(labelOfKey(key))) || (await store.getHold(labelOfKey(key))))) {
-    return { name: full, available: false, reason: `${full} is reserved.` };
+  if (key.split(".").length === 3 && key.endsWith(`.${DEMO_CARDS.parent}`)) {
+    const why = await topLevelTaken(store, labelOfKey(key));
+    if (why) return { name: full, available: false, reason: `${full} is ${why}.` };
   }
   return { name: full, available: true };
 }
@@ -723,11 +724,10 @@ async function accountApi(req: Request, path: string, env: Env, store: Store, em
     }
     const n = path.match(/^\/api\/names\/([^/]+)$/);
     if (n && req.method === "GET") {
-      // An operator's names are under the company's namespace.
+      // A person's names are word.xcard.eth; an operator's, the company's namespace unless asked for in full.
       const org = await store.orgOf(email);
-      const asked = decodeURIComponent(n[1]);
-      const parent = org ? `${org.slug}.${DEMO_CARDS.parent}` : DEMO_NAMESPACE;
-      return json(await nameStatus(store, `${cardWord(asked, parent)}.${parent}`));
+      const { word, parent } = cardNamespace(decodeURIComponent(n[1]), org?.slug);
+      return json(await nameStatus(store, `${word}.${parent}`));
     }
     const cards = await svc.accountCards(email);
     const mine = new Set(cards.map((c) => normalizeLabel(c.name)));
