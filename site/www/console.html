@@ -39,11 +39,20 @@
       <h1>Console</h1>
       <p class="page-sub">Issue a card to a name, set its policy, choose who approves. What the card’s agent asks for beyond its policy waits here, and in the approver’s inbox.</p>
     </div>
-    <div class="page-meta" data-meta hidden>
-      <span class="who" data-who></span>
-      <span data-updated>—</span>
-      <button data-refresh>↻ refresh</button>
-      <button data-signout>sign out</button>
+    <div class="page-side">
+      <a class="plan-chip" href="#billing" data-plan-chip hidden>
+        <span class="plan-chip-k" data-plan-chip-k></span>
+        <span class="plan-chip-name" data-plan-chip-name></span>
+        <span class="plan-chip-go" data-plan-chip-go></span>
+        <span class="plan-meter" aria-hidden="true"><i data-plan-chip-meter></i></span>
+        <span class="plan-chip-cards" data-plan-chip-cards></span>
+      </a>
+      <div class="page-meta" data-meta hidden>
+        <span class="who" data-who></span>
+        <span data-updated>—</span>
+        <button data-refresh>↻ refresh</button>
+        <button data-signout>sign out</button>
+      </div>
     </div>
   </div>
 
