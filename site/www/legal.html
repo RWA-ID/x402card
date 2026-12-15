@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Legal · X Card</title>
-<meta name="description" content="Disclaimer, privacy notice and terms of use for the X Card sandbox demo.">
+<meta name="description" content="Disclaimer, privacy notice and terms of use for X Card.">
 <meta name="theme-color" content="#0a0b0d">
 <script src="theme.js"></script>
 <link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
@@ -21,7 +21,6 @@
   <div class="wrap">
     <div class="nav-left">
       <a href="index.html" class="wordmark" style="color:var(--text)" aria-label="X Card home"><img class="mark" src="brand/xcard-mark.svg" alt="" aria-hidden="true" width="48" height="48">X Card</a>
-      <div class="pill-sandbox" title="Card issuing runs on a sandbox: no real money. Paid API calls and card programs are paid in real USDC on Base.">SANDBOX CARDS</div>
     </div>
     <div class="nav-links">
       <a href="index.html" class="hide-sm">Overview</a>
@@ -46,9 +45,10 @@
 
   <section id="disclaimer" class="legal-sec">
     <h2>Disclaimer</h2>
-    <p class="lead">X Card is an open-source naming and policy layer for payment cards. Cards issued in the console run in a sandbox with no real money. Paid API calls and card-program names are paid in real USDC on Base.</p>
+    <p class="lead">X Card is an open-source naming and policy layer for payment cards. Plans are billed in US dollars by Stripe. Paid API calls and card-program names are paid in USDC on Base.</p>
     <ul>
-      <li><b>Sandbox cards.</b> Cards, balances, card payments and approvals in the console run on a card issuer's test environment. Amounts shown are not real funds and can't be withdrawn, spent or redeemed.</li>
+      <li><b>Your cards come from your card issuer.</b> Card numbers, balances and payments belong to the card issuer you connect, under its own terms. A card issued before you connect an issuer is a test card: it can't spend real money, and amounts shown on it are not real funds.</li>
+      <li><b>Plans.</b> Team and Business plans are monthly subscriptions in US dollars, billed by Stripe, with tax added where it applies. They renew each month until you cancel in Manage billing; a cancelled plan runs to the end of the month you paid for. Cards you already have keep working if you go over a plan's limit.</li>
       <li><b>Real USDC for paid services.</b> Paid API calls (payee-check, tap-verify, policy-check) and card-program terms are paid over x402 in USDC on Base, to X Card's Safe <span class="mono">0x5A578eDdD28Bac066464BB2462ff052a65103602</span>. The price is stated in each 402 response before you sign. Onchain payments are final: if a paid request settles and then fails on our side, we record it and refund it from the Safe to the paying wallet; otherwise payments aren't refundable.</li>
       <li><b>Not a card issuer, bank or payment provider.</b> X Card is a naming and policy layer. It doesn't issue cards, take custody of your funds, transmit money or extend credit. Cards are issued by licensed card issuers under their own terms. USDC is issued by Circle, not by X Card, and isn't a bank deposit or insured.</li>
       <li><b>Digital asset risks.</b> Stablecoins can lose their peg, smart contracts and networks can fail, and blockchain transactions can't be reversed. You're responsible for your wallet, your keys and what you sign.</li>
@@ -62,7 +62,7 @@
 
   <section id="privacy" class="legal-sec">
     <h2>Privacy</h2>
-    <p class="lead">This site has no cookies, analytics or ad trackers. Demo accounts are just an email address. Here is everything that touches data.</p>
+    <p class="lead">This site has no cookies, analytics or ad trackers. An account is an email address, plus the name and company you give us. Here is everything that touches data.</p>
     <p>Questions or a request to delete your data: <a href="mailto:hello@x-card.dev">hello@x-card.dev</a>.</p>
 
     <h3>When you visit this site</h3>
@@ -70,7 +70,7 @@
       <li><b>Hosting.</b> The site is static files served by Cloudflare at x-card.dev, with the same files on IPFS through gateways such as eth.limo. The host or gateway you use receives your IP address and request details under its own policy.</li>
       <li><b>Fonts.</b> Pages load the Geist fonts from Google Fonts, so Google receives your IP address and browser details.</li>
       <li><b>Live data.</b> The home page asks the X Card API (a Cloudflare Worker at <span class="mono">api.x-card.dev</span>) for public card records and the public activity feed. Cloudflare processes these requests, including your IP address, under its own policy. We don't store your IP address or build a profile of you.</li>
-      <li><b>Demo accounts.</b> When you sign in with your email, we send a 6-digit code from <span class="mono">login@x-card.dev</span> through Resend, our email provider, which receives your address to deliver it. The code is stored only as a hash, for 10 minutes. Your session token is kept in this browser's local storage for up to 7 days, and signing out deletes it on both sides.</li>
+      <li><b>Accounts.</b> When you sign in with your email, we send a 6-digit code from <span class="mono">login@x-card.dev</span> through Resend, our email provider, which receives your address to deliver it. The code is stored only as a hash, for 10 minutes. Your session token is kept in this browser's local storage for up to 7 days, and signing out deletes it on both sides.</li>
       <li><b>Company and merchant requests.</b> The request forms send your company name, the name you want to reserve, your email and anything else you write to the X Card API. We keep the request so we can review it and reply, and email it to ourselves through Resend. Ask us at the address above to delete it.</li>
       <li><b>Operator token.</b> If you sign in on the console with the admin token, it is kept only in this browser tab's session storage, is sent only to the X Card API, and is cleared when you close the tab or sign out.</li>
     </ul>
@@ -78,16 +78,17 @@
     <h3>What the X Card service stores</h3>
     <ul>
       <li><b>Public policy records</b> for each name (limits, currencies, merchant categories, status, approver). These are public by design and can be read by anyone over ENS. An approver named by email is shown masked there (m•••@company.com); the full address is used only to email and sign in that approver.</li>
-      <li><b>Your email</b>, if you made a demo account: to sign you in, to list the cards you issued or approve, and to send you approval requests for cards that name you as approver.</li>
+      <li><b>Your email, name and company</b>, if you made an account: to sign you in, to greet you and to name your Stripe customer, to list the cards you issued or approve, and to send you approval requests for cards that name you as approver.</li>
       <li><b>Activity events</b> for the public feed: payments, blocks, top-ups, escalations, approvals and freezes, with the merchant name, amount and the name of the person who decided an approval. The most recent 50 per card are kept.</li>
       <li><b>Approval requests</b>, including the purpose an agent gave.</li>
       <li><b>Private card references</b> (card program IDs, last four digits), never served publicly.</li>
       <li><b>Agent tokens</b>, stored only as one-way hashes.</li>
+      <li><b>Billing.</b> If you choose a paid plan, Stripe collects and processes your payment details under its own privacy policy. X Card keeps only your Stripe customer and subscription IDs, your plan and its status; it never sees your card number.</li>
     </ul>
     <p>Don't put personal information in a card's approver field, a funding purpose or a merchant name: some of it appears in the public feed or in public ENS records, and anything written to a blockchain can't be deleted.</p>
 
     <h3>Card programs</h3>
-    <p>Cards are created through a card program (in this demo, the Airwallex sandbox). The cardholder details X Card sends are placeholders, not personal data. A real deployment would share cardholder data with the card program, which processes it under its own privacy policy.</p>
+    <p>Cards are created through the card issuer you connect. Your issuer processes cardholder data under its own privacy policy. For test cards, the cardholder details X Card sends are placeholders, not personal data.</p>
 
     <h3>Questions and requests</h3>
     <p>Open an issue on <a href="https://github.com/RWA-ID/x402card/issues" target="_blank" rel="noopener">GitHub</a> to ask what is stored about a name, or to have off-chain records or feed events removed. On-chain data can't be removed.</p>
@@ -97,8 +98,9 @@
     <h2>Terms of use</h2>
     <p class="lead">By using this site, the X Card API or the MCP server, you agree to these terms.</p>
     <ol>
-      <li><b>What this is.</b> A naming and policy layer for cards held by people, teams and AI agents. Card issuing in the console runs in a sandbox and may change, reset or go offline at any time without notice.</li>
-      <li><b>No real card details.</b> Don't connect real card numbers or bank accounts to the sandbox console.</li>
+      <li><b>What this is.</b> A naming and policy layer for cards held by people, teams and AI agents. Features may change as the service develops.</li>
+      <li><b>Card details.</b> Never type a full card number, CVC or bank account into a name, policy, approver field or note: X Card doesn't ask for them, and some of those fields are public.</li>
+      <li><b>Plans.</b> Paid plans are billed monthly by Stripe at the price shown before checkout and renew until you cancel. Cancelling stops the next renewal.</li>
       <li><b>Paid services.</b> Paid API calls and card-program terms are paid in USDC on Base at the price stated in each 402 response. By signing a payment you accept that price. Payments are final, except that a paid request that settles and then fails on our side is refunded to the paying wallet. Card-program terms don't renew automatically.</li>
       <li><b>Eligibility.</b> Don't use the service if you're barred from it by sanctions or by the law where you are. You're responsible for any taxes on your use of the service.</li>
       <li><b>Acceptable use.</b> Don't attack, overload or scrape the service; try to get around authentication, token scopes or spend policies; impersonate others; or use it for anything unlawful. We may revoke tokens or remove names that are misused.</li>
@@ -126,7 +128,7 @@
       <a href="legal.html#disclaimer">Disclaimer</a>
       <a href="legal.html#privacy">Privacy</a>
       <a href="legal.html#terms">Terms</a>
-      <span>Sandbox demo, no real money.</span>
+      <span>Open source, MIT licensed.</span>
     </div>
   </div>
 </footer>
