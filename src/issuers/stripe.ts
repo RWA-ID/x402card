@@ -5,13 +5,32 @@
 // Cardholder: Stripe needs a name and billing address per cardholder, which X Card
 // doesn't have. The company names one existing cardholder (ich_…) when connecting,
 // and every card it issues through X Card is created under that cardholder.
+//
+// Funding: Stripe accounts that turned on Issuing before its Treasury rework spend
+// from the Issuing balance (balance.issuing). Newer ones spend from a v2 financial
+// account: cards need financial_account_v2, and nothing can be issued until Stripe
+// opens that account (the Treasury onboarding in the Dashboard). Checked 2026-12-15
+// against a new US sandbox: card create without it is parameter_missing
+// financial_account_v2; with a pending account, "its status is pending".
 import type { AuthorizationControls, IssuingTransaction, LimitInterval } from "../airwallex/issuing.ts";
 import { decimalsFor } from "../policy/engine.ts";
 import { type ChargeResult, type Issuer, ServiceError, type SimulatedCharge } from "../service.ts";
 import { STRIPE_CATEGORY_BY_MCC } from "./stripe-categories.ts";
-import { call, type Call, type Fetch, formEncode, toMajor, toMinor } from "./http.ts";
+import { call, type Call, type Fetch, formEncode, IssuerApiError, toMajor, toMinor } from "./http.ts";
 
 const BASE = "https://api.stripe.com/v1";
+const BASE_V2 = "https://api.stripe.com/v2";
+// v2 endpoints refuse a request without a version; pinned to the one these shapes were read from.
+const V2_VERSION = "2026-10-28.endive";
+
+export const TREASURY_NOT_READY =
+  "this Stripe account issues cards from a Treasury financial account that isn't open yet: finish Treasury setup in the Stripe Dashboard (Treasury → Overview → Business account → Provide additional information), then connect again";
+
+interface FinancialAccount {
+  id: string;
+  status: string;
+  balance?: { available?: Record<string, { value: number; currency: string }> };
+}
 
 const INTERVAL: Record<LimitInterval, string> = {
   PER_TRANSACTION: "per_authorization",
@@ -85,11 +104,31 @@ export class StripeIssuer implements Issuer {
     this.f = opts.fetch ?? fetch;
   }
 
-  private req<T>(c: Call) {
-    return call<T>("Stripe", BASE, { Authorization: `Bearer ${this.creds.secret_key}` }, c, (b) => {
+  private req<T>(c: Call, base = BASE) {
+    return call<T>("Stripe", base, { Authorization: `Bearer ${this.creds.secret_key}` }, c, (b) => {
       const e = (b as { error?: { code?: string; type?: string; message?: string } } | null)?.error;
       return { code: e?.code ?? e?.type, message: e?.message };
     }, this.f);
+  }
+
+  /**
+   * The v2 financial account cards spend from, or null for an account on the
+   * Issuing balance. Throws issuer_not_ready while Stripe still has it pending.
+   * Read fresh each time: it carries the balance, and setup can finish at any point.
+   */
+  private async financialAccount(): Promise<FinancialAccount | null> {
+    let list: { data?: FinancialAccount[] };
+    try {
+      list = await this.req<{ data?: FinancialAccount[] }>({ method: "GET", path: "/money_management/financial_accounts", headers: { "Stripe-Version": V2_VERSION } }, BASE_V2);
+    } catch (e) {
+      if (e instanceof IssuerApiError && e.status === 404) return null; // no v2 money management: Issuing balance
+      throw e;
+    }
+    const all = list.data ?? [];
+    const open = all.find((a) => a.status === "open");
+    if (open) return open;
+    if (all.some((a) => a.status === "pending")) throw new ServiceError("issuer_not_ready", TREASURY_NOT_READY);
+    return null;
   }
 
   /** Key matches the environment, the cardholder exists and is active, and Issuing has a balance. */
@@ -111,10 +150,19 @@ export class StripeIssuer implements Issuer {
 
   async createCard(i: { cardholderId: string; nickName: string; controls: AuthorizationControls; requestId: string }) {
     const currency = (i.controls.transaction_limits.currency ?? i.controls.allowed_currencies?.[0] ?? "USD").toLowerCase();
+    const fa = await this.financialAccount();
     const body = formEncode({ cardholder: i.cardholderId, currency, type: "virtual", status: "active", metadata: { x402card: i.nickName.slice(0, 450) } });
+    if (fa) body.append("financial_account_v2", fa.id);
     for (const [k, v] of toSpendingControls(i.controls, currency)) body.append(k, v);
     // Stripe returns the first response for a repeated key (24h): a retried create doesn't make a second card.
-    const c = await this.req<StripeCard>({ method: "POST", path: "/issuing/cards", body, headers: { "Idempotency-Key": `x402card-create-${i.requestId}` } });
+    let c: StripeCard;
+    try {
+      c = await this.req<StripeCard>({ method: "POST", path: "/issuing/cards", body, headers: { "Idempotency-Key": `x402card-create-${i.requestId}` } });
+    } catch (e) {
+      // The account moved to a financial account, or it closed, after the lookup above.
+      if (e instanceof IssuerApiError && /financial_?account/i.test(e.message)) throw new ServiceError("issuer_not_ready", TREASURY_NOT_READY);
+      throw e;
+    }
     return { cardId: c.id, last4: c.last4, status: STATUS[c.status] ?? c.status.toUpperCase() };
   }
 
@@ -180,6 +228,11 @@ export class StripeIssuer implements Issuer {
   }
 
   async walletAvailable(currency: string) {
+    const fa = await this.financialAccount();
+    if (fa) {
+      const row = fa.balance?.available?.[currency.toLowerCase()];
+      return row ? toMajor(row.value, currency, decimalsFor) : 0;
+    }
     const b = await this.req<{ issuing?: { available?: { amount: number; currency: string }[] } | null }>({ method: "GET", path: "/balance" });
     const row = b.issuing?.available?.find((x) => x.currency.toUpperCase() === currency.toUpperCase());
     return row ? toMajor(row.amount, currency, decimalsFor) : 0;

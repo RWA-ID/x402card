@@ -898,6 +898,8 @@ X Card reads the card from the issuer (last 4 and status only), pushes the card'
 
 Stripe and Lithic cards go under one cardholder / the program's default account, so X Card sends no KYC data. Test charges (`simulate`) are sandbox-only at every issuer. Lithic passes the full conformance suite against its sandbox (2026-12-15); Stripe and Marqeta haven't been run against theirs yet.
 
+Stripe accounts that turn on Issuing now spend from a Treasury financial account, not the older Issuing balance. The adapter finds it (v2 `money_management/financial_accounts`), creates cards with `financial_account_v2` and reads the balance from it; accounts on the Issuing balance work as before. Until Stripe opens that account (Treasury onboarding in the Dashboard, which asks for business details even in a sandbox) cards can't be issued: connecting and issuing fail with `issuer_not_ready` and say to finish Treasury setup.
+
 ### Adding an issuer
 
 1. Implement `Issuer` ([`src/service.ts`](src/service.ts)) for the issuer's API.

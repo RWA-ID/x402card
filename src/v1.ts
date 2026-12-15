@@ -56,7 +56,7 @@ const STATUS: Record<string, number> = {
   already_subscribed: 409,
   no_subscription: 409,
   stripe_error: 502,
-  credentials_rejected: 422, in_use: 409, not_configured: 503, disconnected: 409, not_supported: 409,
+  credentials_rejected: 422, in_use: 409, not_configured: 503, disconnected: 409, not_supported: 409, issuer_not_ready: 409,
   not_verified: 422, needs_review: 409, bad_signature: 403, wrong_payer: 403, no_wallet: 409, suspended: 409,
   forbidden: 403, not_holder: 403, not_approver: 403, not_email_approver: 403, approver_cannot_sign: 403, insufficient_scope: 403,
   not_found: 404,

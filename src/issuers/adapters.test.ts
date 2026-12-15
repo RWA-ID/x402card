@@ -52,9 +52,10 @@ test("stripe: a card is created active and virtual, limits in cents, MCCs as Str
   const s = new StripeIssuer(stripeCreds, { sandbox: true, fetch: f });
   const r = await s.createCard({ cardholderId: "ich_123", nickName: "ops", controls: controls({ tx: 25.5, daily: 100 }), requestId: "req-1" });
   assert.deepEqual(r, { cardId: "ic_1", last4: "4242", status: "ACTIVE" });
-  const b = new URLSearchParams(seen[0].body);
-  assert.equal(seen[0].headers.Authorization, "Bearer rk_test_abc");
-  assert.equal(seen[0].headers["Idempotency-Key"], "x402card-create-req-1");
+  const post = seen.find((x) => x.method === "POST")!;
+  const b = new URLSearchParams(post.body);
+  assert.equal(post.headers.Authorization, "Bearer rk_test_abc");
+  assert.equal(post.headers["Idempotency-Key"], "x402card-create-req-1");
   assert.equal(b.get("type"), "virtual");
   assert.equal(b.get("status"), "active", "Stripe defaults new cards to inactive");
   assert.equal(b.get("currency"), "usd");
@@ -117,6 +118,40 @@ test("stripe: test charges authorize then capture; declines carry Stripe's reaso
 test("stripe: balance is the Issuing balance, in major units", async () => {
   const { f } = fakeFetch([on("GET", "/v1/balance", { issuing: { available: [{ amount: 123456, currency: "usd" }] } })]);
   assert.equal(await new StripeIssuer(stripeCreds, { sandbox: true, fetch: f }).walletAvailable("USD"), 1234.56);
+});
+
+const fa = (status: string, cents = 0) => on("GET", "/v2/money_management/financial_accounts", { data: [{ id: "fa_test_1", status, balance: { available: { usd: { value: cents, currency: "usd" } } } }] });
+
+test("stripe: on a Treasury account, cards draw on the open financial account and the balance is its balance", async () => {
+  const { f, seen } = fakeFetch([fa("open", 20000), on("POST", "/v1/issuing/cards", { id: "ic_1", last4: "4242", status: "active", cardholder: "ich_123", currency: "usd" })]);
+  const s = new StripeIssuer(stripeCreds, { sandbox: true, fetch: f });
+  await s.createCard({ cardholderId: "ich_123", nickName: "ops", controls: controls(), requestId: "req-1" });
+  const v2 = seen.find((r) => r.url.pathname.startsWith("/v2/"))!;
+  assert.ok(v2.headers["Stripe-Version"], "v2 refuses a request without a version");
+  assert.equal(v2.headers.Authorization, "Bearer rk_test_abc");
+  assert.equal(new URLSearchParams(seen.find((r) => r.method === "POST")!.body).get("financial_account_v2"), "fa_test_1");
+  assert.equal(await s.walletAvailable("USD"), 200);
+});
+
+test("stripe: an account without v2 money management issues from the Issuing balance, no financial_account_v2", async () => {
+  const { f, seen } = fakeFetch([on("POST", "/v1/issuing/cards", { id: "ic_1", status: "active", cardholder: "ich_123", currency: "usd" })]);
+  await new StripeIssuer(stripeCreds, { sandbox: true, fetch: f }).createCard({ cardholderId: "ich_123", nickName: "ops", controls: controls(), requestId: "r" });
+  assert.equal(new URLSearchParams(seen.find((r) => r.method === "POST")!.body).get("financial_account_v2"), null);
+});
+
+test("stripe: a pending financial account stops issuing with a plain next step, before any card call", async () => {
+  const { f, seen } = fakeFetch([fa("pending"), on("GET", "/v1/issuing/cardholders/ich_123", { status: "active" })]);
+  const s = new StripeIssuer(stripeCreds, { sandbox: true, fetch: f });
+  await assert.rejects(s.createCard({ cardholderId: "ich_123", nickName: "ops", controls: controls(), requestId: "r" }),
+    (e: unknown) => e instanceof ServiceError && e.code === "issuer_not_ready" && /finish Treasury setup/.test(e.message));
+  assert.ok(!seen.some((r) => r.method === "POST"), "no card was attempted");
+  await assert.rejects(s.verify(), /finish Treasury setup/, "connecting says the same thing");
+});
+
+test("stripe: Stripe's own financial-account refusal on create is translated too", async () => {
+  const { f } = fakeFetch([fa("open"), on("POST", "/v1/issuing/cards", { error: { type: "invalid_request_error", message: "You cannot create a new card for FinancialAccount fa_test_1 because its status is pending." } }, 400)]);
+  await assert.rejects(new StripeIssuer(stripeCreds, { sandbox: true, fetch: f }).createCard({ cardholderId: "ich_123", nickName: "ops", controls: controls(), requestId: "r" }),
+    (e: unknown) => e instanceof ServiceError && e.code === "issuer_not_ready");
 });
 
 // ---------- Lithic ----------
