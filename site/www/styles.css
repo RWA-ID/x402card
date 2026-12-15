@@ -1083,3 +1083,13 @@ dialog.welcome h2 { margin: 6px 0 10px; font-size: 26px; }
 dialog.welcome p { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.5; }
 .welcome-btns { display: flex; gap: 10px; justify-content: center; margin-top: 22px; flex-wrap: wrap; }
 
+
+/* Card issuer (a company's own account) */
+.issuer-form { display: flex; flex-direction: column; gap: 12px; }
+.issuer-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.issuer-row select, .issuer-field input { font: inherit; font-size: 14px; color: var(--text); background: rgb(var(--ink) / 0.03); border: 1px solid rgb(var(--ink) / 0.12); border-radius: 10px; padding: 9px 12px; min-width: 0; }
+.issuer-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.issuer-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.issuer-now { display: flex; flex-direction: column; gap: 8px; }
+.issuer-env { color: var(--muted); font-size: 12px; }
+.issuer-caps { margin: 0; padding-left: 18px; font-size: 13px; color: var(--muted); display: grid; gap: 2px; }

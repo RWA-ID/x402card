@@ -734,9 +734,10 @@ async function accountApi(req: Request, path: string, env: Env, store: Store, em
 
     if (path === "/api/cards" && req.method === "GET") return json({ cards });
     if (path === "/api/cards" && req.method === "POST") {
-      const b = (await req.json().catch(() => ({}))) as { name?: unknown; policy?: unknown; holder?: unknown };
+      const b = (await req.json().catch(() => ({}))) as { name?: unknown; policy?: unknown; holder?: unknown; issuer_card_id?: unknown };
       if (typeof b.name !== "string" || !b.name.trim()) return json({ error: { code: "bad_input", message: "name is required" } }, 400);
-      return json(await issueAccountWithToken(svc, store, email, b.name, b.policy, typeof b.holder === "string" && b.holder.trim() ? b.holder : undefined), 201);
+      const existing = typeof b.issuer_card_id === "string" && b.issuer_card_id.trim() ? b.issuer_card_id : undefined;
+      return json(await issueAccountWithToken(svc, store, email, b.name, b.policy, typeof b.holder === "string" && b.holder.trim() ? b.holder : undefined, existing), 201);
     }
     if (path === "/api/approvals" && req.method === "GET") {
       const all = await store.listApprovals();

@@ -154,6 +154,11 @@
     <p class="claim-err" data-billing-err role="alert"></p>
   </section>
 
+  <section class="block" data-app data-issuer hidden>
+    <div class="block-head"><h2>Card issuer</h2><span class="count" data-issuer-count></span></div>
+    <div class="batch" data-issuer-body></div>
+  </section>
+
   <section class="block" data-app hidden>
     <div class="block-head"><h2 data-pending-title>Waiting for you</h2><span class="count" data-pending-count></span></div>
     <div class="req-list" data-pending></div>
@@ -228,6 +233,12 @@
           <span class="ix-hint">They get a one-time link by email, and only they get the agent token.</span>
         </label>
 
+        <label class="ix-namef" data-existing-field hidden>
+          <span class="ix-flabel">Existing card <i>optional: a card you already have at your issuer</i></span>
+          <div class="ix-namebox"><input data-issue-existing spellcheck="false" autocomplete="off" autocapitalize="off" maxlength="80" placeholder="card ID at your issuer" aria-label="Existing card ID"></div>
+          <span class="ix-hint" data-existing-hint>Links that card to this name and sets its limits at your issuer, instead of issuing a new one. The card's ID, never its number.</span>
+        </label>
+
         <div class="ix-group">
           <span class="ix-label">LIMITS</span>
           <div class="ix-slider">
@@ -278,7 +289,7 @@
   <section class="block" data-app data-batch hidden>
     <div class="block-head"><h2>Issue from a CSV</h2><span class="count" data-batch-count></span></div>
     <div class="batch" data-batch-body>
-      <p class="batch-help">Columns: <span class="mono">name, holder_email, limit_tx, limit_monthly</span>, and optionally <span class="mono">approver, limit_daily, mcc_allow, payee</span>. Names and limits are public ENS records, so use a label like <span class="mono">emp-4821</span> if a card shouldn't name a person.</p>
+      <p class="batch-help">Columns: <span class="mono">name, holder_email, limit_tx, limit_monthly</span>, and optionally <span class="mono">approver, limit_daily, mcc_allow, payee, issuer_card_id</span>. With your issuer connected, <span class="mono">issuer_card_id</span> links a card you already have instead of issuing a new one: its ID at your issuer, never a card number. Names and limits are public ENS records, so use a label like <span class="mono">emp-4821</span> if a card shouldn't name a person.</p>
       <div class="batch-actions"><label class="btn-xs batch-file">Choose a CSV<input type="file" accept=".csv,text/csv" data-batch-file hidden></label></div>
       <p class="claim-err" data-batch-err role="alert"></p>
       <div data-batch-result></div>

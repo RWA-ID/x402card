@@ -124,7 +124,8 @@
     document.querySelectorAll("[data-app]").forEach((n) => (n.hidden = false));
     $("[data-org]").hidden = !me.org;
     $("[data-batch]").hidden = !me.org;
-    if (me.org) initBatch();
+    $("[data-issuer]").hidden = !me.org;
+    if (me.org) { initBatch(); loadIssuer(); }
     $("[data-keys]").hidden = !!me.admin;
     $("[data-billing]").hidden = true;
     if (!me.admin) { initKeys(); initPrograms(); loadBilling(); } else hideRedirect();
@@ -509,6 +510,77 @@
     keys.forEach((k) => u.searchParams.delete(k));
     history.replaceState(null, "", u.pathname + u.search + u.hash);
   };
+  // ---------- card issuer (a company's own account) ----------
+  // Credentials go straight to the API, which checks them with the issuer and stores them
+  // encrypted; nothing here keeps them, and no API ever returns them.
+  let issuerConn = null;
+  async function loadIssuer() {
+    const body = $("[data-issuer-body]");
+    let st, list;
+    try { [st, list] = await Promise.all([api("/v1/org/issuer"), api("/v1/issuers")]); }
+    catch (e) { body.replaceChildren(el("p", { class: "claim-err", text: e.message })); return; }
+    issuerConn = st.connection;
+    syncExisting();
+    const err = el("p", { class: "claim-err", role: "alert" });
+    $("[data-issuer-count]").textContent = issuerConn ? `${issuerConn.issuer_name} · ${issuerConn.environment}` : "not connected";
+    const form = (replacing) => {
+      const issuers = list.issuers;
+      const pick = el("select", { "aria-label": "Issuer" }, ...issuers.map((i) => el("option", { value: i.id, text: i.name })));
+      if (replacing) { pick.value = issuerConn.issuer; pick.disabled = true; }
+      const envSel = el("select", { "aria-label": "Environment" });
+      const fields = el("div", { class: "issuer-fields" });
+      const draw = () => {
+        const a = issuers.find((i) => i.id === pick.value);
+        envSel.replaceChildren(...a.environments.map((e) => el("option", { value: e, text: e === "production" ? "Production (live cards)" : "Sandbox (test cards)" })));
+        if (replacing) envSel.value = issuerConn.environment;
+        fields.replaceChildren(...a.fields.map((f) => el("label", { class: "issuer-field" }, el("span", { text: f.label }), el("input", { "data-key": f.key, type: "password", autocomplete: "off", spellcheck: "false", maxlength: "512" }))));
+      };
+      pick.addEventListener("change", draw); draw();
+      const go = el("button", { class: "btn-primary", type: "submit", text: replacing ? "Replace keys" : "Connect" });
+      const f = el("form", { class: "issuer-form", novalidate: true },
+        el("div", { class: "issuer-row" }, pick, envSel), fields,
+        el("p", { class: "batch-help", text: "X Card checks the keys with your issuer before saving them, stores them encrypted, and never shows them again. Use a key limited to card issuing." }),
+        el("div", { class: "batch-actions" }, go, replacing ? el("button", { class: "btn-ghost", type: "button", text: "Cancel", onclick: () => loadIssuer() }) : null), err);
+      f.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const credentials = Object.fromEntries([...fields.querySelectorAll("input")].map((i) => [i.dataset.key, i.value.trim()]));
+        if (Object.values(credentials).some((v) => !v)) { err.textContent = "Fill in every key."; return; }
+        go.disabled = true; go.textContent = "Checking with your issuer…"; err.textContent = "";
+        try {
+          await api("/v1/org/issuer", { method: "PUT", body: JSON.stringify({ issuer: pick.value, environment: envSel.value, credentials }) });
+          fields.querySelectorAll("input").forEach((i) => (i.value = ""));
+          loadIssuer();
+        } catch (x) { err.textContent = x.message; go.disabled = false; go.textContent = replacing ? "Replace keys" : "Connect"; }
+      });
+      return f;
+    };
+    if (!issuerConn) {
+      body.replaceChildren(
+        el("p", { class: "batch-help", text: "Connect your company's card issuer account. New cards are then issued there, on your own funds, and cards you already have there can be linked to names. Until then, cards are test cards that can't spend real money." }),
+        form(false));
+      return;
+    }
+    const c = issuerConn;
+    const caps = (list.issuers.find((i) => i.id === c.issuer)?.capabilities?.[c.environment] ?? c.capabilities).map((k) => list.capabilities?.[k] ?? k);
+    body.replaceChildren(
+      el("div", { class: "issuer-now" },
+        el("div", {}, el("b", { text: c.issuer_name }), el("span", { class: "mono issuer-env", text: c.environment === "production" ? " · live" : " · sandbox" })),
+        el("p", { class: "batch-help", text: `Connected by ${c.connected_by} on ${new Date(c.connected_at).toLocaleDateString()}. New cards are issued here, and existing ones can be linked by their card ID.` }),
+        caps.length ? el("ul", { class: "issuer-caps" }, ...caps.map((t) => el("li", { text: t }))) : null),
+      el("div", { class: "batch-actions" },
+        el("button", { class: "btn-xs", type: "button", text: "Replace keys", onclick: () => body.replaceChildren(form(true)) }),
+        el("button", { class: "btn-xs", type: "button", text: "Disconnect", onclick: async (e) => {
+          const b = e.currentTarget;
+          if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Disconnect: sure?"; return; }
+          try { await api("/v1/org/issuer", { method: "DELETE" }); loadIssuer(); } catch (x) { err.textContent = x.message; }
+        } })),
+      err);
+  }
+  function syncExisting() {
+    const f = $("[data-existing-field]");
+    if (f) f.hidden = !(me?.org && issuerConn);
+  }
+
   async function loadBilling() {
     const err = $("[data-billing-err]");
     err.textContent = "";
@@ -1092,7 +1164,9 @@
       const t0 = Date.now();
       try {
         const holder = me.org ? $("[data-issue-holder]").value.trim() : "";
-        const r = await api("/api/cards", { method: "POST", body: JSON.stringify({ name: `${v}.${ns}`, ...(holder ? { holder } : {}), policy: {
+        const existing = me.org && issuerConn ? $("[data-issue-existing]").value.trim() : "";
+        if (/^[\d\s-]{12,23}$/.test(existing)) throw new Error("That looks like a card number. Use the card's ID at your issuer: X Card never takes card numbers.");
+        const r = await api("/api/cards", { method: "POST", body: JSON.stringify({ name: `${v}.${ns}`, ...(holder ? { holder } : {}), ...(existing ? { issuer_card_id: existing } : {}), policy: {
           limit_tx: Number(f.limit_tx), limit_monthly: Number(f.limit_monthly),
           ...(f.limit_daily !== "" ? { limit_daily: Number(f.limit_daily) } : {}),
           currencies: list(curIn.value.toUpperCase()), mcc_allow: list(mccIn.value), approver: approverIn.value.trim(),
@@ -1173,6 +1247,7 @@
       if (!account) { try { if (localStorage.getItem(NS_KEY) === "x402card.eth") saved = "x402card.eth"; } catch { /* private mode */ } }
       phase = "edit"; issued = null; tokenBox.hidden = true; again.hidden = true;
       $("[data-holder-field]").hidden = !me.org;
+      syncExisting();
       $("[data-ix-claimed]").hidden = true;
       payGroup.set("verified-or-escalate");
       apGroup.set(account ? "email" : "wallet");

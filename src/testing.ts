@@ -46,6 +46,9 @@ export class FakeIssuer implements Issuer {
     return { cardId: id, last4: "4021", status: "ACTIVE" };
   }
   async getCardStatus(cardId: string) { return this.card(cardId).status; }
+  async findCard(cardId: string) { return { cardholderId: "ch_existing", last4: "7788", status: this.card(cardId).status }; }
+  /** A card the company made at its issuer before X Card. */
+  addExisting(id: string) { this.cards.set(id, { id, status: "ACTIVE", controls: {} as AuthorizationControls, txs: [] }); }
   async updateCard(cardId: string, i: { status?: "ACTIVE" | "INACTIVE"; controls?: Partial<AuthorizationControls> }) {
     const c = this.card(cardId);
     if (i.status) c.status = i.status;

@@ -12,7 +12,7 @@ export const MAX_ROWS = 200;
 /** Rows per request or cron run: each one calls Airwallex twice and sends an email. */
 const PER_TICK = 5;
 const REQUIRED = ["name", "holder_email", "limit_tx", "limit_monthly"];
-const OPTIONAL = ["approver", "limit_daily", "mcc_allow", "payee"];
+const OPTIONAL = ["approver", "limit_daily", "mcc_allow", "payee", "issuer_card_id"];
 
 /** RFC 4180: quoted fields, doubled quotes, commas and newlines inside quotes, CRLF, a BOM. */
 export function parseCsv(text: string): string[][] {
@@ -65,14 +65,25 @@ export async function previewBatch(svc: CardService, store: Store, org: Org, ema
   if (unknown.length) throw new ServiceError("bad_csv", `unknown column${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. Allowed: ${[...REQUIRED, ...OPTIONAL].join(", ")}`);
 
   const seen = new Set<string>();
+  const seenCards = new Set<string>();
+  // A card number in the file is refused before anything is stored.
+  if (table.slice(1).some((r) => r.some((c) => /^\s*\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{1,7}\s*$/.test(c)))) {
+    throw new ServiceError("bad_csv", "this file looks like it has card numbers in it. X Card never takes card numbers: use issuer_card_id, the card's id at your issuer");
+  }
   const rows: BatchRow[] = [];
   for (const [i, cells] of table.slice(1).entries()) {
     const get = (k: string) => (cells[header.indexOf(k)] ?? "").trim();
     const records = rowRecords(get, email.toLowerCase());
     const holder = get("holder_email").toLowerCase();
-    const row: BatchRow = { line: i + 2, name: get("name"), holder, records, status: "pending" };
+    const existing = get("issuer_card_id");
+    const row: BatchRow = { line: i + 2, name: get("name"), holder, records, ...(existing ? { issuer_card_id: existing } : {}), status: "pending" };
     try {
       if (!isEmail(holder)) throw new ServiceError("bad_holder", "holder_email isn't an email address");
+      if (existing) {
+        if (/^\d{12,19}$/.test(existing)) throw new ServiceError("bad_card_id", "issuer_card_id looks like a card number: use the card's id at your issuer. X Card never takes card numbers");
+        if (seenCards.has(existing)) throw new ServiceError("duplicate", "this card is already in the file");
+        seenCards.add(existing);
+      }
       const label = await svc.checkOrgCard(email, org, get("name"), records);
       if (seen.has(label)) throw new ServiceError("duplicate", "this name is already in the file");
       seen.add(label);
@@ -123,7 +134,7 @@ export async function advanceBatch(svc: CardService, store: Store, batch: Batch)
         if (was?.org === b.org && was.holder === row.holder && was.createdAt >= (b.startedAt ?? 0)) {
           row.status = "issued";
         } else {
-          const card = await svc.issueOrgCard(b.by, org, row.name, row.records, row.holder);
+          const card = await svc.issueOrgCard(b.by, org, row.name, row.records, row.holder, row.issuer_card_id);
           row.status = "issued";
           row.claim_sent = card.claim_sent;
           row.last4 = card.last4;

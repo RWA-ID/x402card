@@ -71,6 +71,8 @@ export interface BatchRow {
   name: string;
   holder: string;
   records: TextRecords;
+  /** An existing card on the company's issuer, linked instead of issuing a new one. */
+  issuer_card_id?: string;
   status: "invalid" | "pending" | "issued" | "failed";
   error?: string;
   claim_sent?: boolean;
