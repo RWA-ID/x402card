@@ -8,6 +8,9 @@
 // conformance suite (conformance.ts) against its sandbox.
 import { AirwallexClient, KvTokenStore, PRODUCTION_BASE_URL, SANDBOX_BASE_URL } from "../airwallex/client.ts";
 import { AirwallexIssuer, type Issuer } from "../service.ts";
+import { LithicIssuer } from "./lithic.ts";
+import { MarqetaIssuer } from "./marqeta.ts";
+import { StripeIssuer } from "./stripe.ts";
 
 export const CAPABILITIES = {
   issue: "create virtual cards",
@@ -26,6 +29,15 @@ export type Environment = "sandbox" | "production";
 export interface CredentialField {
   key: string;
   label: string;
+  /** Placeholder shown in the console form. */
+  hint?: string;
+  /** Asked for only in these environments (default: all). */
+  environments?: Environment[];
+}
+
+/** The fields an adapter asks for in one environment. */
+export function fieldsFor(a: Pick<IssuerAdapter, "fields">, env: Environment): CredentialField[] {
+  return a.fields.filter((f) => !f.environments || f.environments.includes(env));
 }
 
 export interface IssuerAdapter {
@@ -58,4 +70,43 @@ export const airwallex: IssuerAdapter = {
   },
 };
 
-export const ADAPTERS: Record<string, IssuerAdapter> = { airwallex };
+export const stripe: IssuerAdapter = {
+  id: "stripe",
+  name: "Stripe",
+  fields: [
+    { key: "secret_key", label: "Restricted key", hint: "rk_… with Issuing read/write only" },
+    { key: "cardholder_id", label: "Cardholder ID", hint: "ich_… cards are issued under" },
+  ],
+  environments: ["sandbox", "production"],
+  capabilities: (env) => ["issue", "limits", "mcc", "freeze", "transactions", "balance", ...(env === "sandbox" ? (["simulate"] as const) : [])],
+  connect: (creds, env) => new StripeIssuer({ secret_key: creds.secret_key, cardholder_id: creds.cardholder_id }, { sandbox: env === "sandbox" }),
+  check: (issuer) => (issuer as StripeIssuer).verify(),
+};
+
+export const lithic: IssuerAdapter = {
+  id: "lithic",
+  name: "Lithic",
+  fields: [{ key: "api_key", label: "API key" }],
+  environments: ["sandbox", "production"],
+  capabilities: (env) => ["issue", "limits", "mcc", "freeze", "transactions", "balance", ...(env === "sandbox" ? (["simulate"] as const) : [])],
+  connect: (creds, env) => new LithicIssuer(creds.api_key, { sandbox: env === "sandbox" }),
+  check: (issuer) => (issuer as LithicIssuer).verify(),
+};
+
+export const marqeta: IssuerAdapter = {
+  id: "marqeta",
+  name: "Marqeta",
+  fields: [
+    { key: "application_token", label: "Application token" },
+    { key: "admin_access_token", label: "Admin access token" },
+    { key: "card_product_token", label: "Card product token" },
+    { key: "api_host", label: "API host", hint: "yourprogram-api.marqeta.com", environments: ["production"] },
+  ],
+  environments: ["sandbox", "production"],
+  // No "mcc": Marqeta documents no allow-only-these-MCCs control, so categories are X Card's pre-check there.
+  capabilities: (env) => ["issue", "limits", "freeze", "transactions", "balance", ...(env === "sandbox" ? (["simulate"] as const) : [])],
+  connect: (creds, env) => new MarqetaIssuer({ application_token: creds.application_token, admin_access_token: creds.admin_access_token, card_product_token: creds.card_product_token, api_host: creds.api_host }, { sandbox: env === "sandbox" }),
+  check: (issuer) => (issuer as MarqetaIssuer).verify(),
+};
+
+export const ADAPTERS: Record<string, IssuerAdapter> = { airwallex, stripe, lithic, marqeta };

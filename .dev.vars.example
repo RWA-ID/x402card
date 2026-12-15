@@ -8,3 +8,11 @@ APPROVAL_SECRET=
 ETH_RPC_URL=
 # Visa TAP: Ed25519 private JWK from `node scripts/tap-keygen.ts <file>` (optional; sign_request needs it).
 TAP_PRIVATE_KEY=
+
+# Optional: run the issuer conformance suite against each sandbox (node --test src/issuers/conformance.test.ts)
+STRIPE_TEST_KEY=
+STRIPE_CARDHOLDER_ID=
+LITHIC_SANDBOX_KEY=
+MARQETA_APP_TOKEN=
+MARQETA_ADMIN_TOKEN=
+MARQETA_CARD_PRODUCT=

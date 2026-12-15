@@ -887,13 +887,26 @@ X Card reads the card from the issuer (last 4 and status only), pushes the card'
 | `simulate` | place test charges (sandbox only) |
 | `realtime_auth` | X Card approves or declines each authorization live (the policy enforced on the charge itself) |
 
+### Supported issuers
+
+| Issuer | What a company enters | How X Card's controls land there | Not network-enforced |
+|---|---|---|---|
+| Airwallex | Client ID, API key | Card authorization controls | |
+| Stripe Issuing | Restricted key (`rk_test_`/`rk_live_`, must match the environment), and the ID of one active cardholder (`ich_…`) that X Card issues cards under | `spending_controls`: limits in cents, MCCs as Stripe category names ([`stripe-categories.ts`](src/issuers/stripe-categories.ts)); an MCC with no Stripe category is refused, not dropped | |
+| Lithic | API key | Per-transaction = the card's `spend_limit`; daily, monthly and the MCC allow-list = promoted Auth Rules v2 on the card, their tokens kept in the card's tags | Weekly and all-time limits aren't mapped |
+| Marqeta | Application token, admin access token, card product token; for Live also the program host (`<program>-api.marqeta.com`, nothing else is called) | One Marqeta user per card; user-scoped velocity controls for TRANSACTION, DAY, MONTH | MCC allow-list (Marqeta documents no allow-only control): X Card's pre-check only. Marqeta caps spend controls at 90 per program, about 30 cards with all three limits |
+
+Stripe and Lithic cards go under one cardholder / the program's default account, so X Card sends no KYC data. Test charges (`simulate`) are sandbox-only at every issuer. Lithic passes the full conformance suite against its sandbox (2026-12-15); Stripe and Marqeta haven't been run against theirs yet.
+
+Stripe accounts that turn on Issuing now spend from a Treasury financial account, not the older Issuing balance. The adapter finds it (v2 `money_management/financial_accounts`), creates cards with `financial_account_v2` and reads the balance from it; accounts on the Issuing balance work as before. Until Stripe opens that account (Treasury onboarding in the Dashboard, which asks for business details even in a sandbox) cards can't be issued: connecting and issuing fail with `issuer_not_ready` and say to finish Treasury setup.
+
 ### Adding an issuer
 
 1. Implement `Issuer` ([`src/service.ts`](src/service.ts)) for the issuer's API.
 2. Add an adapter to [`src/issuers/registry.ts`](src/issuers/registry.ts): its credential fields, environments, capabilities, and a cheap `check` call.
-3. Pass the conformance suite ([`src/issuers/conformance.ts`](src/issuers/conformance.ts)) against the issuer's sandbox: a retried create returns the same card, freezes and limit changes take effect at the issuer, no full card number ever comes back, and (with `simulate`) the network enforces limits and categories. CI runs it against the in-memory issuer; `AWX_CLIENT_ID=… AWX_API_KEY=… node --test src/issuers/conformance.test.ts` runs it against Airwallex's sandbox.
+3. Pass the conformance suite ([`src/issuers/conformance.ts`](src/issuers/conformance.ts)) against the issuer's sandbox: a retried create returns the same card, freezes and limit changes take effect at the issuer, no full card number ever comes back, and (with `simulate`) the network enforces limits and categories. CI runs it against the in-memory issuer; with an issuer's sandbox credentials in the environment (`AWX_*`, `STRIPE_TEST_KEY` + `STRIPE_CARDHOLDER_ID`, `LITHIC_SANDBOX_KEY`, `MARQETA_*`: see `.dev.vars.example`), `node --test src/issuers/conformance.test.ts` runs it against that sandbox too.
 
-Issuers with live authorization decisions (`realtime_auth`, such as Stripe Issuing or Lithic) are the next adapters: with them the card's ENS policy decides the charge itself, not only the pre-check. *(Planned: a `card.issuer` record naming the program.)*
+Live authorization decisions (`realtime_auth`: Stripe's `issuing_authorization.request` webhook, Lithic's ASA) are next: with them the card's ENS policy decides the charge itself, not only the pre-check. *(Planned: a `card.issuer` record naming the program.)*
 
 ## Compatibility
 
@@ -1033,7 +1046,7 @@ src/
   v1.ts                 REST API /v1 (runs the MCP tools' code); openapi.ts = its spec
   apikeys.ts            API keys (xk_…): made from a session, scoped, hashed in KV
   merchants.ts          self-serve merchant names: domain proof, daily recheck, signed payout wallets
-  issuers/registry.ts   issuer adapters (Airwallex) and their capabilities
+  issuers/registry.ts   issuer adapters (Airwallex, Stripe, Lithic, Marqeta) and their capabilities
   issuers/connections.ts  a company's own issuer account: sealed credentials, per-card routing
   issuers/conformance.ts  the contract every adapter passes
   x402.ts               paid endpoints: 402 terms, facilitator verify/settle (USDC on Base)
