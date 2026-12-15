@@ -21,6 +21,11 @@ export interface Issuer {
   createCardholder(email: string): Promise<{ cardholderId: string }>;
   createCard(input: { cardholderId: string; nickName: string; controls: AuthorizationControls; requestId: string }): Promise<{ cardId: string; last4?: string; status: string }>;
   getCardStatus(cardId: string): Promise<string>;
+  /**
+   * A card that already exists on this issuer account, to link to a name instead of
+   * issuing a new one. Never a card number: the issuer's own card id, last 4 at most.
+   */
+  findCard?(cardId: string): Promise<{ cardholderId: string; last4?: string; status: string }>;
   updateCard(cardId: string, input: { status?: "ACTIVE" | "INACTIVE"; controls?: Partial<AuthorizationControls> }): Promise<void>;
   listTransactions(cardId: string): Promise<IssuingTransaction[]>;
   walletAvailable(currency: string): Promise<number>;
@@ -62,6 +67,10 @@ export class AirwallexIssuer implements Issuer {
     return { cardId: c.card_id, last4: c.card_number?.slice(-4), status: c.card_status };
   }
   async getCardStatus(cardId: string) { return (await issuing.getCard(this.awx, cardId)).card_status; }
+  async findCard(cardId: string) {
+    const c = await issuing.getCard(this.awx, cardId);
+    return { cardholderId: c.cardholder_id ?? "", last4: c.card_number?.slice(-4), status: c.card_status };
+  }
   async updateCard(cardId: string, i: { status?: "ACTIVE" | "INACTIVE"; controls?: Partial<AuthorizationControls> }) {
     await issuing.updateCard(this.awx, cardId, { card_status: i.status, authorization_controls: i.controls });
   }
@@ -387,14 +396,14 @@ export class CardService {
   }
 
   /** An org's operator issues a card for the company, within the org's caps. */
-  async issueOrgCard(email: string, org: Org, name: string, records: TextRecords, holderEmail?: string): Promise<CardView> {
+  async issueOrgCard(email: string, org: Org, name: string, records: TextRecords, holderEmail?: string, existingCardId?: string): Promise<CardView> {
     const holder = holderEmail?.trim().toLowerCase();
     if (holder && !isEmail(holder)) throw new ServiceError("bad_holder", "the holder is an email address");
     const limit = await this.orgCardLimit(org);
     if ((await this.store.orgIndex(org.slug)).length >= limit) {
       throw new ServiceError("limit_reached", `${org.name}'s plan allows ${limit} cards: upgrade in the console's Billing section, or write to hello@x-card.dev for more than 750`);
     }
-    const card = await this.issueCapped(email.toLowerCase(), name, records, org.caps, "org", org.slug, holder);
+    const card = await this.issueCapped(email.toLowerCase(), name, records, org.caps, "org", org.slug, holder, existingCardId);
     return holder ? { ...card, holder, claimed: false, claim_sent: await this.sendClaim(normalizeLabel(card.name), org) } : card;
   }
 
@@ -467,9 +476,9 @@ export class CardService {
     return claim;
   }
 
-  private async issueCapped(me: string, name: string, records: TextRecords, caps: { tx: number; daily: number; monthly: number }, kind: "demo" | "org", org?: string, holder?: string): Promise<CardView> {
+  private async issueCapped(me: string, name: string, records: TextRecords, caps: { tx: number; daily: number; monthly: number }, kind: "demo" | "org", org?: string, holder?: string, existingCardId?: string): Promise<CardView> {
     const { label, policy } = this.checkCapped(me, name, records, caps, kind, org);
-    return this.issueCard(label, toRecords(policy), { issuedBy: me, demo: kind === "demo", ...(org ? { org } : {}), ...(holder ? { holder } : {}) });
+    return this.issueCard(label, toRecords(policy), { issuedBy: me, demo: kind === "demo", ...(org ? { org } : {}), ...(holder ? { holder } : {}), ...(existingCardId ? { existingCardId } : {}) });
   }
 
   /** Everything an org card's row must pass before it's issued. Issues nothing. */
@@ -529,7 +538,7 @@ export class CardService {
     return out;
   }
 
-  async issueCard(name: string, records: TextRecords, opts: { issuedBy?: string; org?: string; holder?: string; demo?: boolean } = {}): Promise<CardView> {
+  async issueCard(name: string, records: TextRecords, opts: { issuedBy?: string; org?: string; holder?: string; demo?: boolean; existingCardId?: string } = {}): Promise<CardView> {
     const label = normalizeLabel(name);
     if (RESERVED_LABELS.has(labelOfKey(label)) || RESERVED_KEYS.has(label)) throw new ServiceError("reserved", `${fullName(label)} is reserved`);
     if (await this.store.getCard(label)) throw new ServiceError("exists", `${fullName(label)} already has a card`);
@@ -546,17 +555,40 @@ export class CardService {
     // A company that connected its own issuer issues there; everyone else, on X Card's sandbox.
     const own = opts.org && this.opts.issuers ? await this.opts.issuers.forNew(opts.org) : null;
     const issuer = own?.issuer ?? this.issuer;
-    const [user, domain] = this.opts.cardholderEmail.split("@");
-    const holder = await issuer.createCardholder(`${user}+${label}-${Date.now()}@${domain}`);
-
-    // Same request_id on retry, so a retried create can't issue two cards.
-    const requestId = await this.store.requestIdFor("issue", label);
-    const card = await issuer.createCard({
-      cardholderId: holder.cardholderId,
-      nickName: fullName(label),
-      controls: toAuthorizationControls(policy),
-      requestId,
-    });
+    let holder: { cardholderId: string };
+    let card: { cardId: string; last4?: string };
+    if (opts.existingCardId !== undefined) {
+      // Linking a card the company already has on its own issuer: X Card names it and
+      // pushes its policy to the issuer's controls. Never a card number, only the issuer's id.
+      const id = opts.existingCardId.trim();
+      if (!own) throw new ServiceError("no_issuer", "connect your company's card issuer in the console first; existing cards are linked from there");
+      if (!/^[A-Za-z0-9_-]{6,80}$/.test(id)) throw new ServiceError("bad_card_id", "issuer_card_id is the card's id at your issuer (letters, digits, - and _), never a card number");
+      if (/^\d{12,19}$/.test(id)) throw new ServiceError("bad_card_id", "that looks like a card number: give the card's id at your issuer instead. X Card never takes card numbers");
+      const taken = await this.store.kvGet<string>(`linked:${own.connection}:${id}`);
+      if (taken && (await this.store.getCard(taken))) throw new ServiceError("exists", `that card is already ${fullName(taken)}`);
+      if (!issuer.findCard) throw new ServiceError("unsupported", "this issuer can't link existing cards yet");
+      let found: { cardholderId: string; last4?: string; status: string };
+      try {
+        found = await issuer.findCard(id);
+      } catch {
+        throw new ServiceError("card_not_found", `no card ${id} on your connected issuer account`);
+      }
+      if (!["ACTIVE", "INACTIVE", "PENDING"].includes(found.status)) throw new ServiceError("card_closed", `card ${id} is ${found.status.toLowerCase()} at your issuer`);
+      await issuer.updateCard(id, { controls: toAuthorizationControls(policy) });
+      holder = { cardholderId: found.cardholderId };
+      card = { cardId: id, last4: found.last4 };
+    } else {
+      const [user, domain] = this.opts.cardholderEmail.split("@");
+      holder = await issuer.createCardholder(`${user}+${label}-${Date.now()}@${domain}`);
+      // Same request_id on retry, so a retried create can't issue two cards.
+      const requestId = await this.store.requestIdFor("issue", label);
+      card = await issuer.createCard({
+        cardholderId: holder.cardholderId,
+        nickName: fullName(label),
+        controls: toAuthorizationControls(policy),
+        requestId,
+      });
+    }
 
     await this.store.putCard(label, {
       cardholderId: holder.cardholderId, cardId: card.cardId, last4: card.last4, createdAt: Date.now(),
@@ -567,6 +599,8 @@ export class CardService {
     });
     await this.store.putRecords(label, toRecords(policy));
     await this.store.clearRequestId("issue", label);
+    // One name per card on a company's issuer.
+    if (own) await this.store.kvPut(`linked:${own.connection}:${card.cardId}`, label);
     // An approver that's a plain address gets the card in its wallet index right away.
     if (isAddress(policy.approver)) await this.store.addToWalletIndex(policy.approver, label);
     // Likewise an email approver's account, and the account that issued it.
@@ -574,7 +608,7 @@ export class CardService {
     if (opts.issuedBy && isEmail(opts.issuedBy)) await this.store.addToAccountIndex(opts.issuedBy, label);
     if (opts.issuedBy && isAddress(opts.issuedBy)) await this.store.addToWalletIndex(opts.issuedBy, label);
     if (opts.org) await this.store.addToOrgIndex(opts.org, label);
-    await this.store.addEvent(label, { at: Date.now(), kind: "issued", detail: "card issued" });
+    await this.store.addEvent(label, { at: Date.now(), kind: "issued", detail: opts.existingCardId !== undefined ? "existing card linked" : "card issued" });
     return this.getCard(label);
   }
 

@@ -334,7 +334,7 @@ export async function handleV1(req: Request, path: string, d: V1Deps): Promise<R
       if (!d.connections) return fail("not_configured", "issuer connections aren't configured on this deployment");
       if (method === "GET") {
         const c = await d.connections.get(org.slug);
-        return json({ org: org.slug, connection: c ? d.connections.view(c) : null, note: c ? undefined : "No issuer connected: the company's cards are issued on X Card's sandbox." });
+        return json({ org: org.slug, connection: c ? d.connections.view(c) : null, note: c ? undefined : "No issuer connected: new cards are test cards that can't spend real money. Connect your issuer to issue real cards and link the ones you have." });
       }
       if (who.via !== "session") return fail("forbidden", "issuer credentials are set from a signed-in session (the console or `xcard login`), never with an API key");
       if (method === "PUT") return json({ org: org.slug, connection: await d.connections.connect(org.slug, who.email!, await body(req)) });

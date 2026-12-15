@@ -99,3 +99,36 @@ test("a company's cards are issued and run on its own issuer", async () => {
   // Disconnecting with live cards on it is refused.
   await assert.rejects(conns.disconnect("acme"), /cards are on this connection/);
 });
+
+test("a company links cards it already has on its issuer: by the issuer's id, never a card number", async () => {
+  const { conns, svc, platform, issuers, store } = setup();
+  // No issuer connected: nothing to link to.
+  await assert.rejects(svc.issueCard("old.acme.xcard.eth", records, { org: "acme", existingCardId: "card_existing_1" }), /connect your company's card issuer/);
+  await conns.connect("acme", "ops@acme.com", { issuer: "fake", environment: "sandbox", credentials: { api_key: "good_acme" } });
+  const acme = issuers.get("good_acme")!;
+  acme.addExisting("card_existing_1");
+
+  const card = await svc.issueCard("old.acme.xcard.eth", records, { org: "acme", existingCardId: "card_existing_1" });
+  assert.equal(card.last4, "7788");
+  assert.equal(acme.cards.size, 1, "nothing new was issued");
+  assert.equal(platform.cards.size, 0);
+  assert.ok(acme.cards.get("card_existing_1")!.controls.transaction_limits, "the policy was pushed to the issuer's controls");
+  assert.equal((await store.getCard("old.acme.xcard.eth"))!.cardId, "card_existing_1");
+
+  await assert.rejects(svc.issueCard("again.acme.xcard.eth", records, { org: "acme", existingCardId: "card_existing_1" }), /already old\.acme\.xcard\.eth/, "one name per card");
+  await assert.rejects(svc.issueCard("nope.acme.xcard.eth", records, { org: "acme", existingCardId: "card_missing_9" }), /no card card_missing_9/);
+  await assert.rejects(svc.issueCard("pan.acme.xcard.eth", records, { org: "acme", existingCardId: "4111111111111111" }), /card number/);
+  await svc.freeze(card.name, "test");
+  assert.equal(acme.cards.get("card_existing_1")!.status, "INACTIVE", "it runs on acme's issuer like any of its cards");
+});
+
+test("CSV: an issuer_card_id column links existing cards; a file with card numbers is refused whole", async () => {
+  const { store, svc } = setup();
+  const { previewBatch } = await import("../batch.ts");
+  const org = { slug: "acme", name: "Acme", operators: ["ops@acme.com"], caps: { tx: 500, daily: 2000, monthly: 5000, cards: 50 }, createdAt: Date.now() };
+  const ok = await previewBatch(svc, store, org as never, "ops@acme.com", "name,holder_email,limit_tx,limit_monthly,issuer_card_id\nana,ana@acme.com,50,500,card_abc123\nben,ben@acme.com,50,500,card_abc123\n");
+  assert.equal(ok.rows[0].status, "pending");
+  assert.equal(ok.rows[0].issuer_card_id, "card_abc123");
+  assert.match(ok.rows[1].error ?? "", /already in the file/);
+  await assert.rejects(previewBatch(svc, store, org as never, "ops@acme.com", "name,holder_email,limit_tx,limit_monthly,issuer_card_id\nana,ana@acme.com,50,500,4111 1111 1111 1111\n"), /card numbers/);
+});

@@ -72,6 +72,7 @@ export const TOOLS = [
           },
         },
         holder: { type: "string", description: "A company's operator only: the email of the person the card is for. They get a one-time link to claim it" },
+        issuer_card_id: { type: "string", description: "A company's operator only, with its own issuer connected: link a card that already exists there (its id at the issuer, never a card number) instead of issuing a new one" },
         submit: { type: "boolean", description: "Set by the form in the chat when the person submits it" },
       },
     },
@@ -346,7 +347,7 @@ export class McpServer {
         const holder = optStr(a.holder);
         if (holder && !org) throw toolError("forbidden", "only a company's operator can issue a card to someone else");
         const card = org
-          ? await this.svc.issueOrgCard(email!, org, str(a.name, "name"), records, holder)
+          ? await this.svc.issueOrgCard(email!, org, str(a.name, "name"), records, holder, optStr(a.issuer_card_id))
           : email
           ? await this.svc.issueAccountCard(email, str(a.name, "name"), records)
           : await this.svc.issueTestCard(address!, records);
@@ -510,13 +511,14 @@ export async function issueWithToken(svc: CardService, store: Store, name: strin
 }
 
 /** A demo account or org operator issues a card on the console, with an agent token for it (shown once). */
-export async function issueAccountWithToken(svc: CardService, store: Store, email: string, name: string, policy: unknown, holder?: string) {
+export async function issueAccountWithToken(svc: CardService, store: Store, email: string, name: string, policy: unknown, holder?: string, existingCardId?: string) {
   const records = policyToRecords({ currencies: ["USD"], ...(policy && typeof policy === "object" ? policy : {}) });
   // An empty approver means "me": the record defaults to the account's own email.
   if (!records["card.approver"]) delete records["card.approver"];
   const org = await store.orgOf(email);
   if (holder && !org) throw toolError("forbidden", "only a company's operator can issue a card to someone else");
-  const card = org ? await svc.issueOrgCard(email, org, name, records, holder) : await svc.issueAccountCard(email, name, records);
+  if (existingCardId && !org) throw toolError("forbidden", "only a company with its own issuer connected can link existing cards");
+  const card = org ? await svc.issueOrgCard(email, org, name, records, holder, existingCardId) : await svc.issueAccountCard(email, name, records);
   // The holder gets the token when they claim it, not the operator.
   if (holder) return { card };
   const token = await mintAgentToken(store, normalizeLabel(card.name));
