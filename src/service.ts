@@ -98,10 +98,35 @@ export const TEST_CARDS = { tx: 50, daily: 200, monthly: 500, perWallet: 3 } as 
 export const DEMO_CARDS = { tx: 500, daily: 2000, monthly: 5000, perAccount: 5, parent: "xcard.eth" } as const;
 
 /**
- * Where self-serve cards live: word.demo.xcard.eth. A single name under xcard.eth
- * looks like a brand's, so only a company, a merchant or the operator gets one.
+ * Where wallet sign-ins' test cards live (testN.demo.xcard.eth), and where email
+ * accounts' cards lived before top-level names. Those cards keep their names.
  */
 export const DEMO_NAMESPACE = `demo.${DEMO_CARDS.parent}`;
+
+/**
+ * Where a card asked for by name goes. A person's cards are word.xcard.eth. A
+ * company's operator picks per card: word.<company>.xcard.eth (the default, for a
+ * bare word) or word.xcard.eth (asked for in full). A pasted demo name means the default.
+ */
+export function cardNamespace(name: string, org?: string): { word: string; parent: string } {
+  const n = name.trim().toLowerCase();
+  const own = org ? `${org}.${DEMO_CARDS.parent}` : DEMO_CARDS.parent;
+  // Longest ending first: "x.demo.xcard.eth" must not read as the word "x.demo".
+  for (const [end, parent] of [[`.${DEMO_NAMESPACE}`, own], [`.${own}`, own], [`.${DEMO_CARDS.parent}`, DEMO_CARDS.parent]] as const) {
+    if (n.endsWith(end)) return { word: n.slice(0, -end.length), parent };
+  }
+  return { word: n, parent: own };
+}
+
+/** Why a word can't be a top-level card (word.xcard.eth): a company, merchant, card program or held name. */
+export async function topLevelTaken(store: Store, word: string): Promise<string | null> {
+  if (RESERVED_LABELS.has(word)) return "reserved";
+  if (await store.getOrg(word)) return "a company's name";
+  if (await store.kvGet(`merchant:${word}`)) return "a merchant's name";
+  if (await store.kvGet(`program:${word}`)) return "a card program's name";
+  if (await store.getHold(word)) return "reserved";
+  return null;
+}
 
 /** Approval emails to one approver address an hour; the rest wait on the console. */
 const APPROVAL_MAILS_PER_HOUR = 10;
@@ -453,13 +478,16 @@ export class CardService {
     const label = normalizeLabel(checked);
     if (RESERVED_LABELS.has(labelOfKey(label))) throw new ServiceError("reserved", `${fullName(label)} is reserved`);
     if (await this.store.getCard(label)) throw new ServiceError("exists", `${fullName(label)} already has a card`);
+    if (label.split(".").length === 3 && label.endsWith(`.${DEMO_CARDS.parent}`)) {
+      const why = await topLevelTaken(this.store, labelOfKey(label));
+      if (why) throw new ServiceError("reserved", `${fullName(label)} is ${why}`);
+    }
     return label;
   }
 
   private checkCapped(me: string, name: string, records: TextRecords, caps: { tx: number; daily: number; monthly: number }, kind: "demo" | "org", org?: string): { label: string; policy: CardPolicy } {
-    const parent = org ? `${org}.${DEMO_CARDS.parent}` : DEMO_NAMESPACE;
-    const word = cardWord(name, parent);
-    if (word.includes(".")) throw new ServiceError("bad_name", `pick one word for the name, e.g. maria.${parent}`);
+    const { word, parent } = cardNamespace(name, org);
+    if (!word || word.includes(".")) throw new ServiceError("bad_name", `pick one word for the name, e.g. maria.${parent}`);
     const label = `${word}.${parent}`;
     let policy: CardPolicy;
     try {
@@ -508,8 +536,11 @@ export class CardService {
     // A company's namespace is its own: only its operators issue under it, and its name isn't a card.
     const [, deeper] = label.split(".");
     if (label.split(".").length === 4 && deeper !== opts.org && !(opts.demo && label.endsWith(`.${DEMO_NAMESPACE}`))) throw new ServiceError("bad_name", `only ${deeper}'s operators can issue under ${deeper}.${DEMO_CARDS.parent}`);
-    if (label.split(".").length === 3 && label.endsWith(`.${DEMO_CARDS.parent}`) && (await this.store.getOrg(labelOfKey(label)))) throw new ServiceError("reserved", `${fullName(label)} is a company's name`);
-    if (label.split(".").length === 3 && label.endsWith(`.${DEMO_CARDS.parent}`) && (await this.store.getHold(labelOfKey(label)))) throw new ServiceError("reserved", `${fullName(label)} is reserved`);
+    // A top-level name (word.xcard.eth) is first come, first served, and never a company's, merchant's or program's.
+    if (label.split(".").length === 3 && label.endsWith(`.${DEMO_CARDS.parent}`)) {
+      const why = await topLevelTaken(this.store, labelOfKey(label));
+      if (why) throw new ServiceError("reserved", `${fullName(label)} is ${why}`);
+    }
 
     const policy = parseRecords({ "card.status": "active", ...records });
     // A company that connected its own issuer issues there; everyone else, on X Card's sandbox.
