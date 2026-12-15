@@ -95,6 +95,7 @@
 
   // ---------- sign in (console) ----------
   function showSignin(msg = "") {
+    hideRedirect();
     $("main").classList.remove("signed-in");
     $("[data-signin]").hidden = false;
     $("[data-meta]").hidden = true;
@@ -126,7 +127,7 @@
     if (me.org) initBatch();
     $("[data-keys]").hidden = !!me.admin;
     $("[data-billing]").hidden = true;
-    if (!me.admin) { initKeys(); initPrograms(); loadBilling(); }
+    if (!me.admin) { initKeys(); initPrograms(); loadBilling(); } else hideRedirect();
     if (me.org) $("[data-pending-title]").textContent = "Waiting on approval";
     (configureIssue ??= initIssue())();
     load();
@@ -462,10 +463,47 @@
   }
 
   // ---------- plan (/v1/billing, Stripe) ----------
+  // A full-page "taking you to Stripe" screen, so the hop never looks like a glitch.
+  function showRedirect(title, sub) {
+    let o = $("[data-redirect]");
+    if (!o) {
+      o = el("div", { class: "redirect", "data-redirect": "", role: "status", "aria-live": "polite" },
+        el("div", { class: "redirect-card" },
+          el("div", { class: "redirect-spin", "aria-hidden": "true" }),
+          el("h2", { "data-redirect-title": "" }),
+          el("p", { "data-redirect-sub": "" })));
+      document.body.append(o);
+    }
+    $("[data-redirect-title]", o).textContent = title;
+    $("[data-redirect-sub]", o).textContent = sub || "";
+    o.hidden = false;
+  }
+  const hideRedirect = () => { const o = $("[data-redirect]"); if (o) o.hidden = true; };
+
+  // Back from Checkout: a clear "you're on Team" once the webhook has landed.
+  function showWelcome(plan, b) {
+    const dlg = el("dialog", { class: "welcome", "aria-labelledby": "welcome-title" });
+    const close = () => { dlg.close(); dlg.remove(); };
+    dlg.append(
+      el("div", { class: "welcome-tick", "aria-hidden": "true", text: "✓" }),
+      el("div", { class: "welcome-k", text: "Payment confirmed" }),
+      el("h2", { id: "welcome-title", text: `You're on ${plan.name}` }),
+      el("p", { text: `Up to ${Plans.cardsText(b.cards.limit)} active cards${b.account.kind === "company" ? ` for ${b.account.name || b.account.slug}` : ""}. Stripe emails the receipt to ${me?.email || "you"}${b.period_end ? `, and the plan renews on ${new Date(b.period_end).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}` : ""}.` }),
+      el("div", { class: "welcome-btns" },
+        el("button", { class: "btn-primary", type: "button", text: "Issue a card", onclick: () => { close(); const f = $("[data-issue-block]"); f?.scrollIntoView({ behavior: "instant", block: "start" }); } }),
+        el("button", { class: "btn-ghost", type: "button", text: "Close", onclick: close })));
+    dlg.addEventListener("cancel", close);
+    document.body.append(dlg);
+    dlg.showModal();
+  }
   const Plans = window.XCardPlans;
   // Arriving from a pricing card on the home page: ?plan=team|business goes on to checkout.
   const wantedPlan = (() => { const p = new URLSearchParams(location.search).get("plan"); return p === "team" || p === "business" ? p : null; })();
   let wantedHandled = false;
+  // Deferred script: the body is there; cover the page before the API answers.
+  if (wantedPlan) showRedirect("Taking you to Stripe…", "Secure checkout for your plan opens in a moment.");
+  const returnedFromStripe = new URLSearchParams(location.search).get("billing") === "done";
+  let welcomePolls = 0;
   const dropParams = (...keys) => {
     const u = new URL(location.href);
     keys.forEach((k) => u.searchParams.delete(k));
@@ -476,7 +514,7 @@
     err.textContent = "";
     let b;
     // Off on this deployment (no Stripe): the section stays hidden and limits are as before.
-    try { b = await api("/v1/billing"); } catch { return; }
+    try { b = await api("/v1/billing"); } catch { hideRedirect(); return; }
     $("[data-billing]").hidden = false;
     const forCompany = b.account.kind === "company";
     // A limit X Card set for the company above every plan (a contract, or the house account): Enterprise.
@@ -505,10 +543,11 @@
 
     const go = async (btn, path, body) => {
       err.textContent = "";
-      const label = btn.textContent;
-      btn.disabled = true; btn.textContent = "Opening Stripe…";
+      const label = btn?.textContent;
+      if (btn) { btn.disabled = true; btn.textContent = "Opening Stripe…"; }
+      showRedirect(path.endsWith("/portal") ? "Opening billing…" : "Taking you to Stripe…", path.endsWith("/portal") ? "Stripe's billing page: change plan, update your card, invoices." : "Secure checkout for your plan opens in a moment.");
       try { location.assign((await api(path, { method: "POST", body: JSON.stringify(body || {}) })).url); return true; }
-      catch (x) { if (x.message !== "unauthorized") err.textContent = x.message; btn.disabled = false; btn.textContent = label; return false; }
+      catch (x) { hideRedirect(); if (x.message !== "unauthorized") err.textContent = x.message; if (btn) { btn.disabled = false; btn.textContent = label; } return false; }
     };
     const portalBtn = (text, cls = "btn-sm") => el("button", { class: cls, type: "button", text, onclick: (e) => go(e.target, "/v1/billing/portal") });
     const act = $("[data-billing-act]");
@@ -517,17 +556,35 @@
     else if (custom) act.append(el("a", { class: "btn-sm ghost", href: "mailto:hello@x-card.dev?subject=X%20Card%20Enterprise", text: "Contact us" }));
     else act.append(el("button", { class: "btn-sm", type: "button", text: "Upgrade", onclick: () => { const d = $("[data-billing-compare]"); d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); } }));
 
+    // The plan, top right of the page: always in sight.
+    const chip = $("[data-plan-chip]");
+    chip.hidden = false;
+    $("[data-plan-chip-k]").textContent = forCompany ? "Company plan" : "Your plan";
+    $("[data-plan-chip-name]").textContent = custom ? "Enterprise" : plan.usd ? `${plan.name} · $${plan.usd}/mo` : plan.name;
+    $("[data-plan-chip-cards]").textContent = `${b.cards.used.toLocaleString("en-US")} of ${limitText} cards`;
+    $("[data-plan-chip-meter]").style.width = pct + "%";
+    $("[data-plan-chip-meter]").classList.toggle("is-full", b.cards.used >= b.cards.limit);
+    $("[data-plan-chip-go]").textContent = custom ? "Details →" : b.plan === "free" ? "Upgrade →" : "Manage →";
+
     const note = $("[data-billing-note]");
-    const returned = new URLSearchParams(location.search).get("billing") === "done";
     const msg =
       b.status === "past_due" ? "Your last payment didn't go through. Stripe will retry it; update your card in Manage billing to keep your limit." :
       ["unpaid", "incomplete", "incomplete_expired"].includes(b.status) ? "Your plan isn't paid, so the Free limit applies. Update your card in Manage billing." :
-      returned && b.plan === "free" ? "Payment received. Your plan switches on in a few seconds: reload this page." :
-      returned ? `You're on ${plan.name}. Thanks!` :
       "";
     note.textContent = msg;
     note.hidden = !msg;
-    if (returned && b.plan !== "free") dropParams("billing");
+    // Back from Checkout: Stripe's webhook usually lands first; if not, wait for it (up to ~30 s).
+    if (returnedFromStripe && !welcomePolls) showRedirect("Confirming your payment…", "Stripe is telling us your plan. This takes a few seconds.");
+    if (returnedFromStripe && b.plan === "free" && !custom && welcomePolls >= 0 && welcomePolls < 15) {
+      welcomePolls++;
+      setTimeout(loadBilling, 2000);
+    } else if (returnedFromStripe && welcomePolls >= 0) {
+      welcomePolls = -1;
+      hideRedirect();
+      dropParams("billing");
+      if (b.plan !== "free") showWelcome(plan, b);
+      else if (!custom) { note.textContent = "Stripe hasn't confirmed the payment yet. Reload in a minute; if your card was charged, the plan switches on by itself."; note.hidden = false; }
+    }
 
     // Free (and not on custom limits): the comparison starts open, so the upgrade is one click away.
     $("[data-billing-compare]").open = !custom && b.plan === "free";
@@ -548,14 +605,12 @@
       wantedHandled = true;
       dropParams("plan");
       if (custom || b.plan !== "free") {
+        hideRedirect();
         note.textContent = custom ? "Your company is on custom limits already: nothing to buy." : `You're already on ${plan.name}. To change plans, use Manage billing.`;
         note.hidden = false;
       } else if (b.enabled) {
-        note.textContent = `Taking you to Stripe to start ${Plans.byId(wantedPlan).name}…`;
-        note.hidden = false;
-        const btn = $(`[data-billing-plans] [data-plan="${wantedPlan}"] button`);
-        if (btn && !(await go(btn, "/v1/billing/checkout", { plan: wantedPlan }))) note.hidden = true;
-      }
+        await go(null, "/v1/billing/checkout", { plan: wantedPlan });
+      } else hideRedirect();
     }
   }
 

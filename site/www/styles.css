@@ -1055,3 +1055,31 @@ button.btn-ghost { background: transparent; font-family: inherit; cursor: pointe
 .auth-field[hidden] { display: none; }
 .auth-opt { font-style: normal; text-transform: none; letter-spacing: 0; color: var(--dim); margin-left: 4px; }
 .auth-toggle { margin: 4px 0 0; font-size: 13px; color: var(--muted); text-align: center; }
+
+/* ---------- plan chip (console, top right), Stripe hand-off, welcome ---------- */
+.page-side { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+.plan-chip { display: grid; grid-template-columns: 1fr auto; gap: 4px 18px; min-width: 260px; padding: 14px 16px; border-radius: 16px; background: var(--surface); border: 1px solid rgb(var(--ink) / 0.1); color: var(--text); text-decoration: none; transition: border-color 0.15s; }
+.plan-chip[hidden] { display: none; }
+.plan-chip:hover { border-color: oklch(var(--accent-lch) / 0.6); }
+.plan-chip-k { grid-column: 1 / -1; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.plan-chip-name { font-size: 17px; font-weight: 500; }
+.plan-chip-go { font-size: 13px; color: var(--accent-light); align-self: center; white-space: nowrap; }
+.plan-chip .plan-meter { grid-column: 1 / -1; height: 6px; margin-top: 6px; }
+.plan-chip-cards { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
+@media (max-width: 760px) { .page-side { align-items: stretch; width: 100%; } }
+.redirect { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: rgb(var(--ink) / 0.35); backdrop-filter: blur(6px); }
+.redirect[hidden] { display: none; }
+.redirect-card { text-align: center; padding: 34px 38px; border-radius: 22px; background: var(--surface); box-shadow: 0 30px 80px -30px rgb(0 0 0 / 0.45); max-width: 360px; }
+.redirect-card h2 { margin: 16px 0 6px; font-size: 22px; }
+.redirect-card p { margin: 0; color: var(--muted); font-size: 14px; }
+.redirect-spin { width: 34px; height: 34px; margin: 0 auto; border-radius: 50%; border: 3px solid rgb(var(--ink) / 0.12); border-top-color: var(--accent); animation: redirect-spin 0.8s linear infinite; }
+@keyframes redirect-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .redirect-spin { animation-duration: 2.4s; } }
+dialog.welcome { border: none; border-radius: 22px; padding: 34px 34px 28px; max-width: 420px; width: calc(100% - 32px); background: var(--surface); color: var(--text); text-align: center; box-shadow: 0 30px 80px -30px rgb(0 0 0 / 0.5); }
+dialog.welcome::backdrop { background: rgb(0 0 0 / 0.4); backdrop-filter: blur(4px); }
+.welcome-tick { width: 52px; height: 52px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; font-size: 26px; color: var(--on-accent); background: var(--accent); }
+.welcome-k { margin-top: 16px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+dialog.welcome h2 { margin: 6px 0 10px; font-size: 26px; }
+dialog.welcome p { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.5; }
+.welcome-btns { display: flex; gap: 10px; justify-content: center; margin-top: 22px; flex-wrap: wrap; }
+
