@@ -84,7 +84,7 @@ The policy is enforced twice: by X Card before anything is sent, and by the card
                    │  /gateway   signed answers to text()/addr() lookups        │
   human / platform │  /api       approvals (funding + held payments), unfreeze  │
   ──REST────────▶  │  /keys      Visa TAP public key (JWK set + registry shape) │
-  merchant ─────▶  │  cron       anomaly check every minute → freeze            │
+  merchant ─────▶  │  cron       anomaly check, company-issued cards → freeze   │
                    │                                                            │
                    │  policy engine + payee gate   KV: records · card refs ·    │
                    │  TAP signer (Ed25519)              approvals · events      │
