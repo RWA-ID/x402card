@@ -34,7 +34,7 @@
     { "pattern": "mcp.x-card.dev", "custom_domain": true },
     { "pattern": "api.x-card.dev", "custom_domain": true }
   ],
-  // Anomaly check across all cards.
+  // Anomaly check (cards on a company's own issuer), CSV jobs, merchant and program upkeep.
   "triggers": { "crons": ["* * * * *"] },
   "kv_namespaces": [
     // Filled in by `wrangler kv namespace create KV`.

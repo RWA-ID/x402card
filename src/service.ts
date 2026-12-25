@@ -1047,9 +1047,15 @@ export class CardService {
     return { frozen: true, reason: verdict.reason };
   }
 
+  /**
+   * The cron's check, for cards on a company's own issuer: charges there can happen without
+   * X Card seeing them. Cards on X Card's sandbox aren't polled: pay() runs
+   * checkActivity on a refusal, so repeated blocked payments still freeze them.
+   */
   async checkAll(): Promise<void> {
     for (const label of await this.store.listLabels()) {
       try {
+        if (!(await this.store.getCard(label))?.connection) continue;
         await this.checkActivity(label);
       } catch (e) {
         console.error(`checkActivity ${label}:`, e instanceof Error ? e.message : e);

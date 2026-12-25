@@ -132,3 +132,22 @@ test("CSV: an issuer_card_id column links existing cards; a file with card numbe
   assert.match(ok.rows[1].error ?? "", /already in the file/);
   await assert.rejects(previewBatch(svc, store, org as never, "ops@acme.com", "name,holder_email,limit_tx,limit_monthly,issuer_card_id\nana,ana@acme.com,50,500,4111 1111 1111 1111\n"), /card numbers/);
 });
+
+test("the minute check reads company issuers only; sandbox cards aren't polled", async () => {
+  const { store, conns, svc, platform, issuers } = setup();
+  const c = await conns.connect("acme", "ops@acme.com", { issuer: "fake", environment: "sandbox", credentials: { api_key: "good_1" } });
+  const own = issuers.get("good_1")!;
+  own.addExisting("own_card");
+  platform.addExisting("sandbox_card");
+  await store.putCard("bot.acme.xcard.eth", { cardholderId: "h", cardId: "own_card", createdAt: 0, org: "acme", connection: c.id });
+  await store.putCard("solo.xcard.eth", { cardholderId: "h", cardId: "sandbox_card", createdAt: 0 });
+  for (const l of ["bot.acme.xcard.eth", "solo.xcard.eth"]) await store.putRecords(l, { ...records, "card.status": "active" });
+
+  const read: string[] = [];
+  for (const i of [own, platform]) {
+    const list = i.listTransactions.bind(i);
+    i.listTransactions = async (id: string) => { read.push(id); return list(id); };
+  }
+  await svc.checkAll();
+  assert.deepEqual(read, ["own_card"]);
+});
