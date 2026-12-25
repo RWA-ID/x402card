@@ -16,7 +16,7 @@ import {
   OAuthAuthorizationServer,
   OAuthResourceServer,
 } from "@cloudflare/workers-oauth-provider";
-import app, { CORS, emailAuth, ethClient, service, type Env } from "./index.ts";
+import app, { CORS, emailAuth, ethClient, httpsRedirect, service, type Env } from "./index.ts";
 import { McpServer, authenticate, type Caller } from "./mcp.ts";
 import { callerFor, type AccessDeps, type GrantProps } from "./oauth/access.ts";
 import { SCOPE, handleAuthorize } from "./oauth/authorize.ts";
@@ -92,6 +92,8 @@ const withCors = (res: Response) => {
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    const secure = httpsRedirect(url);
+    if (secure) return secure;
     const path = url.pathname;
     if (req.method === "OPTIONS" || !env.OAUTH_KV) return app.fetch(req, env);
     const { as, rs } = rolesFor(url.origin);

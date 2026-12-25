@@ -509,7 +509,7 @@
       } catch { /* offline: sample stream keeps running */ }
     };
     poll();
-    setInterval(poll, 10000);
+    setInterval(() => { if (!document.hidden) poll(); }, 10000);
     void dotAnim;
   }
 
