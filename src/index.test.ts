@@ -74,3 +74,32 @@ test("a failing ETH_RPC_URL falls back to a public RPC", async () => {
     globalThis.fetch = real;
   }
 });
+
+test("the public feed is cached at the edge for 15 s, never in the browser", async () => {
+  const g = globalThis as any;
+  const had = Object.getOwnPropertyDescriptor(g, "caches");
+  let stored: Response | undefined;
+  let puts = 0;
+  const cache = {
+    // As Cloudflare serves a hit: the zone's browser TTL has replaced max-age.
+    match: async () => {
+      if (!stored) return undefined;
+      const r = stored.clone();
+      const out = new Response(r.body, r);
+      out.headers.set("Cache-Control", "public, max-age=14400");
+      return out;
+    },
+    put: async (_k: string, r: Response) => { puts++; stored = r; },
+  };
+  Object.defineProperty(g, "caches", { value: { default: cache }, configurable: true });
+  try {
+    const first = await call("GET", "/public/feed");
+    const second = await call("GET", "/public/feed");
+    assert.equal(puts, 1);
+    assert.equal(stored!.headers.get("Cache-Control"), "public, max-age=15");
+    for (const r of [first, second]) assert.equal(r.headers.get("Cache-Control"), "no-store");
+    assert.deepEqual(await second.json(), await first.json());
+  } finally {
+    if (had) Object.defineProperty(g, "caches", had); else delete g.caches;
+  }
+});

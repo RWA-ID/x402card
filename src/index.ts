@@ -378,8 +378,14 @@ export default {
         // Public, and reads every card's events: at most once per 15 s per Cloudflare location.
         const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
         const key = `${url.origin}/public/feed`;
+        // Browsers must not keep it: on a cache hit the zone's browser TTL (4 h) replaces our max-age.
+        const live = (r: Response) => {
+          const out = new Response(r.body, r);
+          out.headers.set("Cache-Control", "no-store");
+          return out;
+        };
         const hit = await cache?.match(key);
-        if (hit) return hit;
+        if (hit) return live(hit);
         const labels = await store.listLabels();
         const events = (await Promise.all(labels.map(async (l) => (await store.getEvents(l)).map((e) => ({ ...e, name: fullName(l) })))))
           .flat()
@@ -388,7 +394,7 @@ export default {
         const res = json({ events });
         res.headers.set("Cache-Control", "public, max-age=15");
         await cache?.put(key, res.clone());
-        return res;
+        return live(res);
       }
       return json({ error: "not found" }, 404);
     }
