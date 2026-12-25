@@ -978,6 +978,8 @@
   async function load() {
     if (busy || !me) return;
     clearTimeout(timer);
+    // A background tab stops polling; coming back to it loads at once (visibilitychange below).
+    if (document.hidden) return;
     try {
       const [{ approvals }, { cards }] = await Promise.all([api("/api/approvals"), api("/api/cards")]);
       if (busy) return;
@@ -1507,6 +1509,7 @@
   }
 
   let autoStarted = false;
+  document.addEventListener("visibilitychange", () => { if (CONSOLE && !document.hidden) load(); });
   window.addEventListener("hashchange", () => { focusId = location.hash.slice(1); lastSig = ""; if (CONSOLE) load(); loadOne(); });
   loadOne();
   if (CONSOLE && !POPUP) {

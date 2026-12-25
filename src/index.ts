@@ -26,7 +26,7 @@
 //   /keys/:keyid           the same key in the agent-registry shape Visa's reference merchant fetches
 //   /demo-merchant/*       a merchant that verifies TAP signatures, for the demo
 //   cron (every minute)    anomaly check -> freeze
-import { createPublicClient, http, verifyMessage, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
+import { createPublicClient, fallback, http, verifyMessage, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { base, mainnet } from "viem/chains";
 import { verifyPayee, viemReader } from "@x402identity/payee";
 import { AirwallexClient, KvTokenStore } from "./airwallex/client.ts";
@@ -133,9 +133,28 @@ export const CORS = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Protocol-Version, Signature-Input, Signature",
 };
 
+/** Public RPCs, used when ours is unset or failing (outage, quota, a suspended account). */
+const ETH_BACKUP_RPCS = ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"];
+const BASE_BACKUP_RPCS = ["https://base-rpc.publicnode.com", "https://mainnet.base.org"];
+
+const rpcs = (own: string | undefined, backups: string[]) => fallback([...(own ? [own] : []), ...backups].map((u) => http(u)));
+
 /** Mainnet client for ENS reads and signature checks (payee gate, approvers, sign-in). */
-export function ethClient(env: Env): PublicClient {
-  return createPublicClient({ chain: mainnet, transport: http(env.ETH_RPC_URL) }) as PublicClient;
+export function ethClient(env: Pick<Env, "ETH_RPC_URL">): PublicClient {
+  return createPublicClient({ chain: mainnet, transport: rpcs(env.ETH_RPC_URL, ETH_BACKUP_RPCS) }) as PublicClient;
+}
+
+/**
+ * Where a plain-http request should go instead, or null. The OAuth library throws on an
+ * http issuer, so without this every http:// request is a 500. Loopback stays: wrangler dev.
+ */
+export function httpsRedirect(url: URL): Response | null {
+  if (url.protocol !== "http:" || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return null;
+  const to = new URL(url);
+  to.protocol = "https:";
+  to.port = "";
+  // 308 keeps the method and body.
+  return new Response(null, { status: 308, headers: { Location: to.href } });
 }
 
 /**
@@ -159,7 +178,7 @@ export function merchants(env: Env, store: Store): Merchants {
 
 /** Ethereum and Base check smart wallets too (ERC-1271/6492); other EVM chains, EOAs only. */
 function merchantsVerify(env: Env) {
-  const baseClient = createPublicClient({ chain: base, transport: http(env.BASE_RPC_URL) });
+  const baseClient = createPublicClient({ chain: base, transport: rpcs(env.BASE_RPC_URL, BASE_BACKUP_RPCS) });
   return async (network: string, address: Address, message: string, signature: Hex) => {
     if (network === "eip155:1") return ethClient(env).verifyMessage({ address, message, signature });
     if (network === "eip155:8453") return baseClient.verifyMessage({ address, message, signature });
@@ -289,7 +308,7 @@ export default {
     const path = url.pathname;
     const store = new Store(env.KV);
 
-    if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+    if (req.method === "OPTIONS") return new Response(null, { headers: { ...CORS, "Access-Control-Max-Age": "7200" } });
     if (path === "/health") return json({ ok: true });
 
     if (path.startsWith("/gateway")) {
@@ -356,12 +375,20 @@ export default {
         return json({ name: fullName(label), exists: true, records });
       }
       if (path === "/public/feed") {
+        // Public, and reads every card's events: at most once per 15 s per Cloudflare location.
+        const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+        const key = `${url.origin}/public/feed`;
+        const hit = await cache?.match(key);
+        if (hit) return hit;
         const labels = await store.listLabels();
         const events = (await Promise.all(labels.map(async (l) => (await store.getEvents(l)).map((e) => ({ ...e, name: fullName(l) })))))
           .flat()
           .sort((a, b) => b.at - a.at)
           .slice(0, 20);
-        return json({ events });
+        const res = json({ events });
+        res.headers.set("Cache-Control", "public, max-age=15");
+        await cache?.put(key, res.clone());
+        return res;
       }
       return json({ error: "not found" }, 404);
     }
